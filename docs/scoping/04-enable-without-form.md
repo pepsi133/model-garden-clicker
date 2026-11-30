@@ -25,6 +25,30 @@ No recon dump of a no-form Enable exists. `docs/dom-map.md` records the question
 | Q6 | Does the "Enable APIs" dialog still appear first on a project without the Agent Platform API? | The current pre-action step must still run before the click. |
 | Q7 | Does a reload during the enable leave the model half-enabled, or show Enable again? | Decides what a retry after an error does. |
 
+### Phase 0 results, run 1 (2026-11-30)
+
+Captured with `scripts/phase0/capture_enable.snippet.js` (v1) in the owner's Chrome. Model `claude-haiku-4-5`, one project (redacted). The owner clicked Enable by hand.
+
+| t (s from start) | What the page showed |
+|---|---|
+| 0 | `vertex-ai-request-access-button` present. The snippet v1 did not find the call-to-action stack, so the Enable button text and the text near it were not recorded. |
+| (click, time not recorded by v1) | |
+| 39 | Snackbar: "Enabling model, it may take a few seconds." |
+| 44 | Snackbar gone. |
+| 47 | `vertex-ai-request-access-button` gone, `vertex-ai-open-generation-ai-studio-button` present. Snackbar: "The model is enabled successfully." |
+| 59 | The stack renders its labels: "Open in studio", "Open notebook", "View code". |
+
+Findings:
+
+- F1. The Enable click enabled the model with no questionnaire, no Agreements page, no dialog and no URL change. No "Enabled" chip and no "Enable APIs" dialog showed (Q1, Q5, Q6 for this project).
+- F2. The model is `claude-haiku-4-5`. In October that model needed the questionnaire (`docs/dom-map.md`, runs 185228 to 190153). So "no form" is not a fixed property of the model. It depends on the project, the billing account, the organization, or a console change since October (Q3, still open). Design A (a flag per model) alone cannot be safe.
+- F3. Success signals: the snackbar "The model is enabled successfully." (it does not name the model) and the swap from the request-access wrapper to the Studio wrapper, about 8 s after the first snackbar. The swap is what `S.model.isAlreadyEnabled()` already detects by tag (`extension/content/selectors.js:160-161`).
+- F4. The Studio link text is now "Open in studio", not "Open in Agent Studio". The extension's tag check comes first and still works. Its text fallback (`selectors.js:166`) and the Python reference (`python/mgclick/flow.py:118`) no longer match.
+- F5. The stack element is not around the Enable wrapper before the click, or it sits in a zone the snippet v1 skipped. The snippet v2 finds the area from the wrapper and records the tag chain.
+- F6. **Risk in the released 0.9.0, today:** in a project that behaves like this one, a dry run clicks Enable (`actions.js:419`), and that click enables the model. The job then ends `failed` ("the questionnaire did not open"), so the log hides that the model is now enabled. Until a fix ships, do not run a dry run on a project where a model may enable without the form.
+
+Still open after run 1: Q2 (the click time; v2 records it), Q3, Q4 (the text near Enable before the click; v2 records it), Q7.
+
 ### Phase 0 procedure (the owner runs it, in a signed-in browser)
 
 The cloud environment cannot sign in to the Google Cloud console. Phase 0 needs your machine and a throwaway project with billing that permits Marketplace purchases.

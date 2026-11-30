@@ -68,11 +68,25 @@
   };
   const visibleAll = (sel) => Array.from(document.querySelectorAll(sel)).filter(visible);
 
-  const sample = () => {
+  // The tag chain above an element (tags only, no text), for locating the Enable area.
+  const chain = (el, n) => { const c = []; for (let e = el, i = 0; e && i < n; e = e.parentElement, i++) c.push(e.tagName.toLowerCase()); return c.join(" < "); };
+  // The area around Enable: the call-to-action stack when it is there and not excluded,
+  // else the parent of the request-access wrapper (run 1 found the wrapper without the stack).
+  const area = () => {
     const stack = document.querySelector(STACK);
-    const stackOk = !!stack && !excluded(stack);
+    if (stack && !excluded(stack)) return { el: stack, how: "stack" };
+    const req = document.querySelector(REQ);
+    if (req && req.parentElement) return { el: req.parentElement, how: stack ? "request-access parent (stack excluded)" : "request-access parent (no stack)" };
+    return { el: null, how: stack ? "stack excluded, no request-access" : "none" };
+  };
+
+  const sample = () => {
+    const a = area();
+    const stackOk = !!a.el;
+    const stack = a.el;
+    const reqEl = document.querySelector(REQ);
     const ctas = stackOk ? Array.from(stack.querySelectorAll("button, a, [role=button]")) : [];
-    const enable = ctas.find((b) => text(b) === "Enable") || null;
+    const enable = (reqEl && Array.from(reqEl.querySelectorAll("button")).find((b) => text(b) === "Enable")) || ctas.find((b) => text(b) === "Enable") || null;
     const dialogs = visibleAll("mat-dialog-container");
     // Cheap text test first; layout is measured only for the few exact matches.
     const chip = Array.from(document.querySelectorAll("span, div, p, mat-chip, [role=status]"))
@@ -80,6 +94,9 @@
     return {
       fields: {
         url_path: location.pathname,
+        area_found_by: a.how,
+        stack_in_excluded_zone: !!(document.querySelector(STACK) && excluded(document.querySelector(STACK))),
+        request_access_chain: reqEl ? chain(reqEl, 10) : "",
         has_request_access: !!document.querySelector(REQ),
         has_studio: !!document.querySelector(STUDIO),
         enable_button: enable
@@ -103,7 +120,16 @@
   };
 
   // ---- sampling: first sample, then only changes, then the last one
-  const st = { running: true, timer: null, sec: 0, last: "", samples: [], before: "", after: "", dialogs: [] };
+  const st = { running: true, timer: null, sec: 0, last: "", samples: [], before: "", after: "", dialogs: [], t0: Date.now(), clicks: [] };
+  // Passive listener: notes WHEN you click Enable (seconds since start), never what else.
+  // It does not change, stop or delay the click.
+  const onClick = (ev) => {
+    const t = ev.target && ev.target.closest ? ev.target.closest("button, a, [role=button]") : null;
+    if (t && text(t) === "Enable" && !t.closest("mat-dialog-container") && st.clicks.length < 5) {
+      st.clicks.push({ t_s: Math.round((Date.now() - st.t0) / 100) / 10, trusted: ev.isTrusted === true, in_request_access: !!t.closest(REQ) });
+    }
+  };
+  document.addEventListener("click", onClick, { capture: true, passive: true });
   const record = (t, s, extraFields) => {
     const key = JSON.stringify(s.fields);
     if (key === st.last && !extraFields) return;
@@ -117,6 +143,7 @@
   const finish = (why) => {
     if (!st.running) return;
     clearInterval(st.timer);
+    document.removeEventListener("click", onClick, { capture: true });
     st.running = false;
     const s = sample();
     keep(s);
@@ -128,7 +155,8 @@
   st.before = first.stack;
   keep(first);
   record(0, first, { near_enable_text: first.near });
-  if (!first.stack) console.warn("MG capture: the call-to-action stack is not on the page. Wait for the page, reload, and paste again.");
+  if (!first.stack) console.warn("MG capture: neither the call-to-action stack nor the Enable wrapper is on the page. Wait for the page, reload, and paste again.");
+  else console.log(`MG capture: Enable area found by: ${first.fields.area_found_by}`);
   console.log(`MG capture: recording for ${SECONDS} s. Click Enable by hand now. Stop early: __mgcCapture.stop()`);
 
   st.timer = setInterval(() => {
@@ -144,7 +172,8 @@
     stop() { finish("stopped"); },
     result() {
       return JSON.stringify(redactDeep({
-        capture: "mg-phase0-v1",
+        capture: "mg-phase0-v2",
+        enable_clicks: st.clicks,
         hidden_strings: hide.length,
         structure_before: st.before,
         structure_after: st.after,

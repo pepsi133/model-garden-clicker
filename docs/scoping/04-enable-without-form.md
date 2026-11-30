@@ -1,38 +1,51 @@
 # Scoping 04: models that are enabled by the Enable click alone (no questionnaire)
 
-Date: 2026-11-30. Repository state: `main` at 9843257 (0.9.0).
-Status: plan, not built. Phase 0 needs the owner's signed-in browser.
+Date: 2026-11-30. Base: `main` at 9843257 (0.9.0). Branch: `claude/happy-fermi-3t3r9l`.
+Status: **plan, ready to build after decision D1.** Not built. Reviewed once by a separate agent (its findings are folded in; the list is in "Review findings and where they are handled").
+
+## Handoff: read this first (for the session that builds it)
+
+You build this in a new session. The owner then tests a **released** version on the real console: from the Chrome Web Store if it is published in time, else from the release ZIP (Load unpacked) with the settings restored through the options page's import. So backward compatibility of settings, stored state and run logs is a requirement, not a nice-to-have (see "Backward compatibility").
+
+Read in this order:
+
+1. This file, completely.
+2. `extension/content/actions.js`: `handleModelPage` (line 361), `clickAgreeGuarded` (line 955), `handleAgreements` (line 649).
+3. `extension/content/main.js`: `tickInner` (line 208), especially `boundJob`, `handled`, `onRecord` and the retry rule.
+4. `extension/background/service-worker.js`: the cross-run guard (lines 170-330), `purchaseOnRecord` (line 330) and its callers, `setPhaseUnsafe`, the watchdog.
+5. `extension/common/constants.js`: `STATUS`, `PHASE`, `JOB_UPDATE_FIELDS`, `TIMING_KEYS`, `TIMING_BOUNDS`, `phaseBudgetsMs`, `parseConfig`, `buildConfig`.
+6. `docs/MAINTENANCE.md` ("The Agree guard"), `extension/test/run.sh`.
+
+Rules for the build session:
+
+- Ask the owner for decision D1 before you write code. Every other decision below is made.
+- Do not click anything on the real console. The cloud session cannot sign in. All tests run on fixtures (see "Test plan").
+- Do not change `manifest.json` permissions (see "Release").
+- Keep the settings file at `schema: 1` (see D3).
 
 ## Summary
 
-Some model pages enable the model when you click **Enable**. The console opens no questionnaire and no Agreements page. Today the extension treats that as a failure: `A.handleModelPage` (`extension/content/actions.js:421-428`) waits `nav_ms` for a route change away from the model page and then throws the fatal error "Enable was clicked but the questionnaire did not open". The job ends `failed`, although the model may now be enabled.
+Some projects enable a model when you click **Enable** on the model page: no questionnaire, no Agreements page. Phase 0 run 1 (below) saw this on `claude-haiku-4-5`, a model that needed the questionnaire in October. So whether a click enables the model depends on the project, the billing account, the organization or a console change. The extension cannot know it before the click.
 
-The change makes that outcome a supported path. After the Enable click, the handler waits for one of two results: the route leaves the model page (the current flow), or the model page shows the enabled state (the new flow). The new flow ends the job `done`.
+Today the extension treats that outcome as a failure. `A.handleModelPage` (`actions.js:421-428`) waits `nav_ms` for the route to leave the model page, then throws "Enable was clicked but the questionnaire did not open". The job ends `failed`, but the model is enabled.
 
-The change is not only a new wait. It moves the point of commitment. Today the Enable click is harmless, because it only opens a form, and the dry run clicks it. On a no-form model the Enable click is the commitment: it accepts the terms and can bill the project. So the Enable click on such a model must get the same protection as Agree: no click in a dry run, one guarded click per job in a full run, a record before the click, and the cross-run guard against a repeat.
+Two changes follow:
 
-## What we do not know yet (Phase 0 answers it)
+1. **Detection.** After the Enable click the handler waits for the first of: the route leaves the model page (the current flow), or the model page shows the enabled state (the new flow, job `done`).
+2. **Safety.** Every Enable click can now enable a model and bill the project. Enable gets the protection Agree has: one guarded click per job, recorded before the click, refused in a dry run (unless D1 says otherwise), and remembered across runs.
 
-No recon dump of a no-form Enable exists. `docs/dom-map.md` records the questionnaire flow, the already-enabled state (runs 190410, 190511) and the Fable 5.1 consent banner only. Each question below changes the build:
+### Risk in the released 0.9.0, today
 
-| # | Question | Why it matters |
-|---|---|---|
-| Q1 | After the click, what does the page show, and in what order? A spinner on the button, a snackbar ("Model enabled"), a dialog, a confirm dialog that asks again, or only the swap from `vertex-ai-request-access-button` to `vertex-ai-open-generation-ai-studio-button`? | Defines the success detector and the failure detector. |
-| Q2 | How long until the enabled state shows? The Agree flow measured more than 30 s of lag between the success dialog and the model page (`docs/dom-map.md:750`). | Sets the new timeout and the watchdog budget. |
-| Q3 | Is "no form" a property of the model (always the same for a slug) or of the project, the billing account or the organization (for example, the questionnaire was filled once before)? | Decides if the extension can know before the click. See "The dry-run problem". |
-| Q4 | Does the model page show any sign before the click that Enable commits? For example, a terms line under the button ("By clicking Enable you agree to ..."), a different button label, or a different wrapper component. | A pre-click sign lets a dry run stop before the click. |
-| Q5 | Is a Marketplace purchase made, and does the billing refusal ("Action Required: Choose Different Billing Account") appear here too? | Decides if the failure dialog detector of the Agreements page (`S.agreements.failureDialogs`) is reused on the model page. |
-| Q6 | Does the "Enable APIs" dialog still appear first on a project without the Agent Platform API? | The current pre-action step must still run before the click. |
-| Q7 | Does a reload during the enable leave the model half-enabled, or show Enable again? | Decides what a retry after an error does. |
+In a project like the one in run 1, a 0.9.0 dry run clicks Enable (`actions.js:419`). The click enables the model. The job ends `failed` ("the questionnaire did not open"), which hides that the model is now enabled. Until 0.10.0 ships, the owner does not run dry runs on projects where this can happen. The README and the store listing get a note in 0.10.0's changelog.
 
-### Phase 0 results, run 1 (2026-11-30)
+## Evidence: Phase 0 run 1 (2026-11-30)
 
 Captured with `scripts/phase0/capture_enable.snippet.js` (v1) in the owner's Chrome. Model `claude-haiku-4-5`, one project (redacted). The owner clicked Enable by hand.
 
 | t (s from start) | What the page showed |
 |---|---|
-| 0 | `vertex-ai-request-access-button` present. The snippet v1 did not find the call-to-action stack, so the Enable button text and the text near it were not recorded. |
-| (click, time not recorded by v1) | |
+| 0 | `vertex-ai-request-access-button` present. The snippet v1 did not find the call-to-action stack, so the Enable text and the text near it were not recorded. |
+| (click; v1 did not record the time) | |
 | 39 | Snackbar: "Enabling model, it may take a few seconds." |
 | 44 | Snackbar gone. |
 | 47 | `vertex-ai-request-access-button` gone, `vertex-ai-open-generation-ai-studio-button` present. Snackbar: "The model is enabled successfully." |
@@ -40,172 +53,270 @@ Captured with `scripts/phase0/capture_enable.snippet.js` (v1) in the owner's Chr
 
 Findings:
 
-- F1. The Enable click enabled the model with no questionnaire, no Agreements page, no dialog and no URL change. No "Enabled" chip and no "Enable APIs" dialog showed (Q1, Q5, Q6 for this project).
-- F2. The model is `claude-haiku-4-5`. In October that model needed the questionnaire (`docs/dom-map.md`, runs 185228 to 190153). So "no form" is not a fixed property of the model. It depends on the project, the billing account, the organization, or a console change since October (Q3, still open). Design A (a flag per model) alone cannot be safe.
-- F3. Success signals: the snackbar "The model is enabled successfully." (it does not name the model) and the swap from the request-access wrapper to the Studio wrapper, about 8 s after the first snackbar. The swap is what `S.model.isAlreadyEnabled()` already detects by tag (`extension/content/selectors.js:160-161`).
-- F4. The Studio link text is now "Open in studio", not "Open in Agent Studio". The extension's tag check comes first and still works. Its text fallback (`selectors.js:166`) and the Python reference (`python/mgclick/flow.py:118`) no longer match.
-- F5. The stack element is not around the Enable wrapper before the click, or it sits in a zone the snippet v1 skipped. The snippet v2 finds the area from the wrapper and records the tag chain.
-- F6. **Risk in the released 0.9.0, today:** in a project that behaves like this one, a dry run clicks Enable (`actions.js:419`), and that click enables the model. The job then ends `failed` ("the questionnaire did not open"), so the log hides that the model is now enabled. Until a fix ships, do not run a dry run on a project where a model may enable without the form.
+- F1. The click enabled the model with no questionnaire, no Agreements page, no dialog, no URL change and no reload. No "Enabled" chip and no "Enable APIs" dialog showed.
+- F2. In October `claude-haiku-4-5` needed the questionnaire (`docs/dom-map.md`, runs 185228 to 190153). "No form" is not a fixed property of the model. A per-model flag cannot be the safety rule.
+- F3. Success signals: the swap from the request-access wrapper to the Studio wrapper, about 8 s after the first snackbar, and the snackbar "The model is enabled successfully." (it does not name the model). The swap is what `S.model.isAlreadyEnabled()` already detects by tag (`selectors.js:160-161`).
+- F4. The Studio link text is now "Open in studio", not "Open in Agent Studio". The tag check comes first and works. The text fallback (`selectors.js:166`) and the Python reference (`python/mgclick/flow.py:118`) no longer match.
+- F5. Before the click, the stack element was not found around the Enable wrapper (or sat where v1 did not look). Locators for the Enable button must not depend on the stack. `S.model.enableButton()` already looks inside `vertex-ai-request-access-button` first.
 
-Still open after run 1: Q2 (the click time; v2 records it), Q3, Q4 (the text near Enable before the click; v2 records it), Q7.
+Not known, and not needed to build (the design is safe without them): the click-to-success time (somewhere under 47 s; about 8 s from the first snackbar), any text near Enable before the click, the shape of a refusal on this path (billing, permission, org policy), and whether a reload during the enable leaves a half state. The optional run 2 ("Phase 0, optional run 2") records the first two. The timeout and the `unverified` result cover the rest.
 
-### Phase 0 procedure (the owner runs it, in a signed-in browser)
+## Decisions
 
-The cloud environment cannot sign in to the Google Cloud console. Phase 0 needs your machine and a throwaway project with billing that permits Marketplace purchases.
+**D1 (owner, open): what a dry run does at Enable.** Ask the owner before you build.
 
-1. Pick one model and one project where the model shows the no-form behavior.
-2. Run `python/scripts/recon.py` for that pair. It saves `page.html`, `forms.json`, `screenshot.png` and `url.txt` per step. Stop it before the Enable click.
-3. Save the model page HTML before the click (step `01-model-page`). This answers Q4.
-4. Click Enable by hand. Save the page HTML every second for 60 s (a small addition to `recon.py`: `--after-enable-dumps 60`). This answers Q1, Q2 and Q5.
-5. Repeat the same model in a second, fresh project, and in a project of another billing account. This answers Q3.
-6. Commit nothing from `python/recon/` (it is gitignored). Send the dumps, or the trimmed HTML of the call-to-action stack, the dialogs and the snackbar container.
+| Option | Dry run at Enable | Effect |
+|---|---|---|
+| 1 (recommended) | Never clicks Enable. The job ends `dry-run` on the model page with "dry run: stopped before Enable; in some projects the Enable click enables the model". | Keeps the promise "a dry run enables nothing". A dry run no longer tests the questionnaire fill. |
+| 2 | Option 1 by default, plus a per-run box in the popup: "Dry run may click Enable (in some projects this enables the model)". The box works like "Include pairs already done": unchecked on every popup open, spent by Start, never stored, never exported or imported. Ticked: the dry run clicks Enable through the guard and continues to the questionnaire as today. If the click enables the model, the job ends `unverified` with "DRY RUN: the Enable click enabled the model" and the run stops (`stopAfter`). | Keeps the questionnaire test as an explicit, per-run choice. |
+| 3 (not recommended) | Clicks Enable as today; only the result is reported correctly. | A dry run enables models. |
 
-Phase 1 starts only when Q1 to Q4 have answers. Phase 0 adds a section "Conditional: Enable without the questionnaire" to `docs/dom-map.md` with the minimal HTML and the timings.
+The rest of this plan is written for option 2; option 1 is option 2 without the box.
 
-## The dry-run problem
+**D2: no new job status.** The results use the existing statuses so that old run logs, the Runs page, the popup table and the summary counts work unchanged, and a downgrade to 0.9.0 still renders every record:
 
-The README promises: "In dry-run mode the extension never clicks Agree" and "Nothing is approved, purchased or enabled". A dry run clicks Enable today. On a no-form model that click enables the model, so the promise breaks. The plan keeps the promise. The answer to Q3 and Q4 picks one of three designs:
+| Outcome | Status | Message starts with |
+|---|---|---|
+| Full run, Enable clicked, enabled state seen | `done` | `enabled: Enable clicked and the enabled state seen on the model page (no questionnaire)` |
+| Full run, Enable clicked, nothing within `enable_confirm_ms` | `unverified` | `Enable clicked but neither the questionnaire nor the enabled state appeared` |
+| Dry run, stopped before Enable | `dry-run` | `dry run: stopped before Enable` |
+| Dry run with the D1 box, the click enabled the model | `unverified` | `DRY RUN: the Enable click enabled the model` |
+| A refusal shown on the model page after the click | `failed` | `Enable refused by the console:` (a new prefix, see D5) |
 
-| Design | When it applies | Dry run | Full run |
-|---|---|---|---|
-| A. Model flag | Q3: "no form" is a property of the model | `models.json` carries `enablesWithoutForm: true`. The dry run stops before the click and ends the job `dry-run` with the message "dry run: this model is enabled by the Enable click; Enable was not clicked". | The guarded Enable click. |
-| B. Pre-click sign on the page | Q4: the page shows a sign before the click | The model handler reads the sign. If the sign shows, the dry run stops before the click, as in A. | The guarded Enable click. |
-| C. No sign, project-dependent | Q3 and Q4 both say no | The extension cannot know before the click. A dry run that clicks Enable can enable a model. | The guarded Enable click for every model. |
+The README's status table gains the second meaning of each status.
 
-Recommendation: build A and B together if Q4 gives a sign (the flag is the documented default, the sign catches a project where the console changed). Design C needs your decision before any build, because it changes the dry-run promise. The choices for C are: (C1) a dry run never clicks Enable and ends every job on the model page, so a dry run no longer tests the questionnaire; or (C2) a dry run clicks Enable only for models the owner marked as "form known" and stops before Enable for every other model.
+**D3: the settings file stays `schema: 1`.** `parseConfig` (`constants.js:464`) refuses a schema above its own (`schema must be an integer from 1 to 1`), so a schema 2 file from 0.10.0 would not import into 0.9.0 and would break a downgrade. Every addition is optional and additive. Unknown keys already give a notice, not an error, in 0.9.0.
 
-## Design for the full run
+**D4: record field names.**
 
-### Detection after the click
+- `enableClicked` (boolean): set by the guard before **every** Enable click, whether or not the click can commit. Its purpose is re-entry: a handler that sees it never skips and never clicks again (review finding 2).
+- `enableCommitted` (boolean): set when the click enabled the model or may have (the enabled state appeared after the click, or the post-click wait ended without the questionnaire). It joins `agreeClicked` and `purchaseObserved` as "a possible purchase on record".
 
-`A.handleModelPage` replaces the single `waitForPageOtherThan(PAGE.MODEL)` with one wait for the first of these results:
+Both go into `MGC.JOB_UPDATE_FIELDS`. A job record without them (every 0.9.0 record) reads as `false`.
 
-1. The route leaves the model page: the current flow continues to the questionnaire. No change.
-2. `S.model.isAlreadyEnabled()` holds for `K.enabledConfirmMs()` (the same two-poll rule as the skip) after the click: the job ends `done` with "enabled: Enable clicked and the enabled state observed on the model page (no questionnaire)".
-3. A success snackbar or dialog that names the job's model (Phase 0, Q1): the job ends `done`. The model page state can lag, so this signal counts alone, as the success dialog does after Agree.
-4. A refusal dialog (Q5): the job ends `failed` with the console's words, prefixed with the existing refusal prefix so the worker records the pair as refused (`REFUSED_PREFIX`, `extension/background/service-worker.js:556`).
-5. A blocker (consent control or permission error): `failed`, as today.
-6. Timeout (`enable_confirm_ms`, a new advanced setting, default from Q2, for example 90 s): `unverified`, "Enable clicked but neither the questionnaire nor the enabled state appeared; check manually". Not `failed`, because the click may have enabled the model.
+**D5: a second refusal prefix.** `REFUSED_PREFIX` (`service-worker.js:327`) reads "Agree refused by the console". Add `ENABLE_REFUSED_PREFIX = "Enable refused by the console"` and handle it at every `startsWith(REFUSED_PREFIX)` (today `service-worker.js:556`), so a refused enable leaves the pair out of the purchased-pairs memory as a refused Agree does.
 
-Result 2 needs care. The enabled state must have been absent before the click. The handler already waits for the Enable button and only clicks when `isAlreadyEnabled()` is false, so a skip cannot turn into a false `done`.
+**D6: a new phase `PHASE.MODEL_ENABLE`** (`"model_enable"`), set just before the guarded click. The watchdog is re-armed on every phase change, so the post-click wait gets its own budget instead of being added to the model page's retries (review finding 6). `setPhaseUnsafe` rejects unknown phases (`service-worker.js:591-593`): add it there. A 0.9.0 worker never sees this phase, because the worker and the content scripts update together.
 
-### The Enable guard
+**D7: a model slug not in `models.json`** (the popup's extra field) gets the same treatment as every model. Nothing in the design depends on a per-model flag.
 
-A new function `A.clickEnableGuarded(ctx, opts)` in `extension/content/actions.js`. It is the only place that clicks the model page's Enable when the click can commit. It mirrors `clickAgreeGuarded` and checks, in order:
+**D8: precedence of the consent blocker.** The existing blockers (`S.blockers.consent`, `S.blockers.permission`) run first and are unchanged: a consent checkbox, an accept banner (Fable 5.1 addendum) or a permission error fails the job before any Enable click, as today. `requiresManualConsent` models stay excluded from "latest". The new path only starts once Enable is visible, enabled and not blocked.
 
-- the run is in progress, not stopping, and is this job's run;
-- for a commit click: `run.live === true` and `settings.live_mode === true` now;
-- the job is the current job, in phase `model`, and `enableClicked` is not on record;
-- the URL is the job's model page (`S.urlModelSlug()`) and the job's project (`S.urlProject()`);
-- no console dialog is open and no blocker shows;
-- step-by-step on: a trusted Continue for the new step `K.CONFIRM_STEP.ENABLE` within `CONTINUE_MAX_AGE_MS`;
-- the button is visible, enabled, reads exactly "Enable" and is the same node at the second check.
+## Design
 
-It records `enableClicked: true` on the job (add the field to `MGC.JOB_UPDATE_FIELDS`, `extension/common/constants.js:156`) before the click and checks everything again after the record, as the Agree guard does.
+### The model page handler
 
-Which clicks go through the guard: with design A or B, the clicks on flagged or signed models. With design C, every Enable click. A plain model's Enable click that is known to open the questionnaire keeps the current `D.click` path. It is a harmless click, and the dry run needs it.
+`A.handleModelPage` keeps its first part (URL slug check, waiting for Enable or the enabled state with the two-poll hold, the "Enable APIs" dialog, the disabled-Enable consent check). Changes:
 
-### Re-entry and the run loop
+1. **Re-entry first.** Read the job from storage (`ctx.refresh()`). If `enableClicked` is on record: never click. The enabled state means `done` (with `enableCommitted` recorded); an Enable button or anything else means `unverified` ("Enable was already clicked for this job; …; check manually"). This replaces the "already enabled, skipped" judgment for that job, so a reload after the click can never produce a false `skipped` (review finding 2).
+2. **Dry run.** If the run is a dry run and the D1 box was not ticked for this run: return `dry-run` before the click. Read the box from the run record (`KEYS.RUN`, a new optional field `dryEnableAllowed`, written by the worker at Start), never from the content script's memory.
+3. **Step-by-step.** If on, a new confirmation step `K.CONFIRM_STEP.ENABLE` before the click (label in `CONFIRM_STEP_LABEL`; add it to the worker's step check as well). The summary text: "Continue clicks Enable. In some projects this enables `<model>` for `<project>` at once, with no questionnaire; the project can be billed for its use." The user's own Enable click is watched with a capture-phase listener on the node (as `S.agreements.onAgreeActivation`) and judged by the same wait.
+4. **The click** goes through `A.clickEnableGuarded` (below). It is the only code that clicks the model page's Enable.
+5. **The wait after the click** (`enable_confirm_ms`, default 90000, bounds 10000-600000), polled every `URL_POLL_MS`, ends on the first of:
+   - the route leaves the model page: return `null`, the questionnaire flow continues as today;
+   - `S.model.isAlreadyEnabled()` holds for `K.enabledConfirmMs()`: record `enableCommitted`, return `done` (full run) or the dry-run `unverified` with `stopAfter` (D1 box);
+   - the success snackbar `S.model.enableSuccessSnackbar()` (text "The model is enabled successfully.", matched by trimmed lower-case prefix "the model is enabled"): record `enableCommitted` and keep waiting up to 10 s more for the wrapper swap; return `done` either way (the snackbar is authoritative, as the success dialog is after Agree);
+   - a refusal dialog (reuse `S.agreements.failureDialogs()` if it matches; any new dialog that is not the "Enable APIs" one is logged): `failed` with `ENABLE_REFUSED_PREFIX` only for the recorded refusal shape, else keep waiting, as after Agree;
+   - a blocker: `failed` (the click happened, so record `enableCommitted` first and report `unverified` instead if the enabled state or the snackbar was seen);
+   - the timeout: record `enableCommitted`, return `unverified`.
+6. **Every exit after the click is a returned result or a `FatalError`.** No `TimeoutError` or other retryable error may leave the handler after the click, because the loop retries a page up to three times (`main.js:385-390`) (review finding 7). Wrap the post-click part in a `try` that converts any error into `unverified`.
 
-- A job with `enableClicked: true` that comes back to the model page handler (a retry after an error) never clicks again. It judges the page: enabled state means `done`, an Enable button means `unverified`.
-- `content/main.js:261` (`onRecord`) adds `enableClicked`, but only for jobs where the click committed. Field name proposal: `enableCommitted` (set by the guard), so that a normal Enable click that led to the questionnaire is not counted as a purchase.
-- The worker's cross-run guard (`service-worker.js:235-245`) already counts `done`. Add `enableCommitted` to `purchaseOnRecord` (`service-worker.js:330`) so an `unverified` no-form job is left out of later runs, as an `unverified` Agree job is.
+### `A.clickEnableGuarded(ctx, opts)`
 
-### Step-by-step
+Modelled on `clickAgreeGuarded`; every condition is read again from storage and the page right before the click:
 
-A new confirmation step before the Enable click on a committing model: "FULL RUN: Continue clicks Enable, which enables `<model>` for `<project>` without a questionnaire; the project can be billed for its use." The user's own click on Enable is watched with a capture-phase listener on the node, as `S.agreements.onAgreeActivation` does, and then judged by the same wait.
+- a run is in progress, not stopping, and is this job's run;
+- full run: `run.live === true` and `settings.live_mode === true` now; dry run: `run.dryEnableAllowed === true` (D1 box);
+- the job is the current job, in phase `model_enable`, and `enableClicked` is not on record (storage flag and the content script's own memory);
+- `S.urlModelSlug()` is the job's model and `S.urlProject()` is the job's project;
+- no console dialog is open; no blocker (`A.blockerResult()`);
+- step-by-step on: a trusted Continue for `CONFIRM_STEP.ENABLE` recorded within `CONTINUE_MAX_AGE_MS`; `opts.refuse` once the user's own Enable click was seen;
+- the button is `S.model.enableButton()`, visible, enabled, trimmed text exactly "Enable", not inside a dialog.
 
-### Watchdog and timing
+Record `enableClicked: true`, check everything again, require the same node, then click. A refusal after the record undoes it (as the Agree guard does).
 
-- New phase `PHASE.MODEL_ENABLE` (or a sub-step of `model`) with its own budget in `MGC.phaseBudgetsMs` (`constants.js:267`). The watchdog check (`constants.js:281-300`) must still hold with the new budget.
-- New advanced setting `enable_confirm_ms` in the options page, the export file and `TIMING_KEYS`.
+### The run loop (`content/main.js`)
 
-### Popup, badge and texts
+- `onRecord` (`main.js:261`) adds `enableCommitted`. `onRecordWords` gets a third wording: "the Enable click may have enabled the model".
+- The early `unverified` exit for "on record and not on the Agreements page" (`main.js:314-316`) must not fire on the model page for an `enableClicked` job: let the model handler run its re-entry rule there (review finding 3). On any other page the exit stays.
+- The badge plan line (`main.js:188`): "click Enable (guarded: may enable the model at once), then the questionnaire or the enabled state". Dry run without the box: "stop before Enable (dry run)".
 
-- Popup model list: the label "no form" next to a flagged model (`popup.js:169-179`, the same place as "manual step").
-- Badge plan line (`main.js:188`): "click Enable, then the questionnaire" becomes "click Enable (guarded: enables the model, no questionnaire)" for a flagged model.
-- Start confirmation in the popup: a full run with flagged models lists them, as the "manual step" models are listed today (`popup.js:626`).
-- Results table: `done` gets the second meaning "Enable clicked and the enabled state seen".
+### The worker (`background/service-worker.js`)
+
+- `purchaseOnRecord` (`:330`) adds `enableCommitted`. Review every caller and its wording: job result (`:549`), stop (`:665`), recover (`:757`), watchdog (`:935`), `updateJob` undo branch (`:647-648`: an undo only removes the pair when no other purchase flag is on record) (review finding 8).
+- At Start: write `run.dryEnableAllowed` from the popup's per-run box (D1 option 2). Never persist the box anywhere else.
+- `setPhaseUnsafe`: accept `model_enable` and `CONFIRM_STEP.ENABLE`.
+- The cross-run guard counts `done` already; `unverified` with `enableCommitted` joins `PURCHASED_PAIRS` like an `unverified` Agree.
+
+### Timing (`common/constants.js`)
+
+- `TIMING_KEYS.enable_confirm_ms = ["TIMEOUTS", "ENABLE_CONFIRM"]`, `TIMING_BOUNDS` `[10000, 600000]`, default 90000.
+- `phaseBudgetsMs`: `model_enable` = `enable_confirm_ms` + 10 s (snackbar grace) + one step-by-step wait does not count (the watchdog pauses in `awaiting_confirmation`).
+- The watchdog check (`constants.js:281-300`) must hold at the defaults: `model_enable` (100 s) plus the "Enable APIs" dialog wait (120 s) is far under 10 min. Do not add `enable_confirm_ms` to the `model` phase budget.
+- Stored timing from 0.9.0 has no `enable_confirm_ms`: `timingFrom` fills the default. A stored `watchdog_min` that is smaller than a new budget: the worker uses `max(stored watchdog, longest budget + api_dialog_close + 1 min)` at runtime and logs it once per run, instead of refusing to start.
+
+### Popup and options
+
+- D1 option 2: the per-run box, under the "Include pairs already done or skipped" box, shown only in dry-run mode. Start in a dry run with the box ticked asks once: "This dry run may enable models in some projects. Continue?"
+- Full-run Start confirmation: one more line, "In some projects the Enable click enables the model at once."
+- Options page, Advanced: the `enable_confirm_ms` field (it appears in the timing list automatically through `TIMING_KEYS`).
+- No change to the questionnaire fields.
+
+### Selectors (`content/selectors.js`)
+
+- `S.model.enableSuccessSnackbar()`: a visible `mat-snack-bar-container` (or `[role="alert"]`) whose trimmed lower-case text starts with "the model is enabled". The "Enabling model, it may take a few seconds." snackbar is logged when first seen (it marks the click as accepted) but is not success.
+- `S.model.isAlreadyEnabled()`: keep the tag check first. Update the text fallback to accept both "Open in studio" and "Open in Agent Studio" (case-insensitive) (F4).
+- `S.model.onEnableActivation(cb)`: a capture-phase trusted-click listener on the Enable node, for step-by-step.
+- `D.click` refuses text with "agree" (`dom.js:167`); Enable is not affected.
+
+### The Python reference
+
+`python/mgclick/flow.py:118`: accept "Open in studio" as well. Optional: `recon.py --stop-before-enable`. `recon.py` must not be run on a project where Enable may commit (it clicks Enable in step 02 and then prints "THE MODEL HAS NOT BEEN ENABLED", which can be false). Add a warning to `python/README.md`.
+
+## Backward compatibility (required)
+
+The owner moves from 0.9.0 to 0.10.0 by a store update, or by a fresh ZIP install plus a settings import. Each item below is a test case in "Test plan, layer 6".
+
+| What | Rule |
+|---|---|
+| Settings file exported by 0.9.0 (`app`, `schema: 1`, `settings`, `popup`, `timing`, `runs_keep`) | Imports into 0.10.0 with no error and no notice. Missing `timing.enable_confirm_ms` keeps the default. |
+| Settings file exported by 0.10.0 | Still `schema: 1`. Imports into 0.9.0 with only a notice ("timing.enable_confirm_ms is not a known key"), so a downgrade works. |
+| The D1 box | Never exported, never imported (add it to `NEVER_IMPORTED` under the names `dry_enable_allowed` and `dryEnableAllowed`), never stored outside the run record. An imported file can never let a dry run click Enable. |
+| The timing-only file (the old Advanced format) | Unchanged; accepts the new key. |
+| `chrome.storage.local` after a store update (same extension id) | `settings`, `timing`, `runs_keep`, `popup_state` and `purchased_pairs` are read as they are; no migration step. Missing new keys mean their defaults. The popup's once-per-upgrade reset clears the ticked models once (`popup.js:541-552`, existing behavior); the release notes say so. |
+| A run in progress during the update | The worker restarts; the existing "extension reloaded" path ends the run `stopped`. Jobs from 0.9.0 lack `enableClicked`/`enableCommitted`: read as `false`. |
+| Run logs (IndexedDB, `common/runlog.js`, `DB_VERSION = 2`) | No schema change: keep `DB_VERSION = 2`. New information is log text and additive job fields. The Runs page renders 0.9.0 runs and 0.10.0 runs; a 0.10.0 run opened by 0.9.0 after a downgrade renders too (same statuses, D2). |
+| `PURCHASED_PAIRS` | Same format (`"project/model"`, lower-case). Pairs from 0.9.0 keep counting. |
+| Deep links (`v=1`) | Unchanged. |
+| A ZIP install next to, or instead of, the store install | A different extension id has its own `chrome.storage.local` and its own IndexedDB. Settings move only through export and import. Run logs and the purchased-pairs memory do **not** move. Say this in the release notes and in `extension/README.md`: before a run on the ZIP install, tick only pairs not already done, or export the old install's run logs first (the Runs page download). |
+| Manifest | Same permissions (`storage`, `alarms`, host `https://console.cloud.google.com/*`) and `minimum_chrome_version` 116. A new permission would disable the store update until the user accepts it. |
+
+## Release
+
+- Version `0.10.0` in `extension/manifest.json`. `CHANGELOG.md` entry with: the new path, the D1 behavior, the 0.9.0 risk note, the ZIP-install storage note, "Open in studio".
+- `store/RELEASE-NOTES-TO-PASTE.md`, `store/LISTING.md` (the reviewer steps at lines 35, 40, 185-186 say the run clicks Enable and that Agree is the only commitment), `README.md` (lines 28, 41, 53-56, 98, 102, 136, 138: the badge text, "dry run ends on the Agreements page", the status table, "Nothing is ... enabled", the Safety list), `extension/README.md`, `PRIVACY.md` (check only: no data change).
+- The release workflow builds the ZIP on a tag push (`.github/workflows/release.yml`). Pushing a tag and uploading to the store are the owner's steps (`store/CHECKLIST.md`). The build session prepares everything and stops before the tag.
+- Store review can take days. The owner's test does not wait for it: the ZIP path plus the settings import is the fallback.
+
+## Test plan (cloud session; no console sign-in)
+
+### Layer 1: unit tests, jsdom (`extension/test/*.cjs`)
+
+New file `extension/test/enable-no-form.cjs`. Fixtures are hand-made from run 1's structure (no recon dump needed, so nothing skips): a model page with `vertex-ai-request-access-button` and no stack; after the click, a script shows the "Enabling model" snackbar, then swaps in `vai-model-garden-call-to-action-button-stack > div > vertex-ai-open-generation-ai-studio-button > a` "Open in studio" and the success snackbar.
+
+Cases:
+
+1. Plain flow: full run, the click opens the questionnaire route; the flow continues; `enableClicked` recorded, `enableCommitted` not.
+2. No-form, full run: one guarded click; `done`; `enableCommitted` recorded.
+3. Success snackbar before the swap: `done`.
+4. The enabled state flickers for one poll: no `done` until it holds.
+5. Nothing until `enable_confirm_ms`: `unverified`, never `failed`, never a retry, never a second click.
+6. A non-timeout error thrown inside the post-click wait: `unverified`, no retry.
+7. Dry run without the box: no click; `dry-run`.
+8. Dry run with the box: one click; no-form → `unverified` "DRY RUN: …", `stopAfter`; questionnaire route → continues to the Agreements page and stops there as today.
+9. Re-entry with `enableClicked` on record (a new document after a reload): no click; enabled page → `done`; Enable visible → `unverified`; never `skipped`.
+10. Re-entry after the "Enable APIs" dialog cleared the `handled` keys (`main.js:282-285`): no second click.
+11. Guard refusals, one each: dry run without the box, `live_mode` switched off after Start, another project in the URL, another model in the URL, a dialog open, a blocker present, the button disabled, the node replaced between the checks, a Stop during the record round trip (record undone).
+12. Step-by-step: no click without a trusted Continue; a synthetic click is ignored; the user's own Enable click is judged and the extension does not click.
+13. Consent precedence (D8): the Fable addendum fixture still fails before any click.
+14. `isAlreadyEnabled()` text fallback: "Open in studio" and "Open in Agent Studio".
+
+### Layer 2: worker harness (`extension/test/worker-harness.mjs`)
+
+- `enableCommitted` on an `unverified` job puts the pair into `PURCHASED_PAIRS`; the next run leaves it out.
+- `ENABLE_REFUSED_PREFIX` keeps the pair out.
+- Phase `model_enable` is accepted and arms the watchdog with its own budget; a stored small `watchdog_min` is raised at runtime and logged.
+- `run.dryEnableAllowed` is written at Start only from the per-run box and is absent otherwise.
+
+### Layer 3: UI pages (`extension/test/ui-pages.cjs`)
+
+- The D1 box: unchecked on every open, shown only in dry-run mode, spent by Start, the extra confirmation.
+- The full-run confirmation line. The `enable_confirm_ms` field.
+
+### Layer 4: mocked end-to-end in Chromium (new, `extension/test/e2e-mock.mjs`)
+
+Feasibility checked on 2026-11-30: Playwright's Chromium loads the unpacked extension (`launchPersistentContext` with `--load-extension` and `--disable-extensions-except`, headless, full Chromium build, not the headless shell), the service worker starts, and `context.route('https://console.cloud.google.com/**')` serves fixture pages at the real console address, so the content scripts run unchanged. Read `chrome.storage.local` through the service worker (`serviceWorker.evaluate`); the content scripts' isolated world is not reachable from `page.evaluate`.
+
+Serve three fixture routes (model page, questionnaire, Agreements page). The fixture script counts Enable and Agree clicks. Drive the real popup page (`popup/popup.html?tab=1`), press Start, and assert job statuses, click counts and no error line in the run log. Runs: dry run with and without the D1 box, full run with step-by-step off and on, over two projects and three model behaviors (plain, no-form, already enabled). Set short timings through the options import so the run takes seconds. This layer proves wiring only: real timers, route changes, the worker's tab handling and the watchdog. It does not prove the real console's DOM or timing.
+
+### Layer 5: static checks (`extension/test/run.sh`)
+
+- Every model-page Enable click goes through one function, `A.clickEnableGuarded`; it calls one click primitive (`D.enableClick`), defined once in `dom.js` and called once. Count both, like the `unguardedClick` check.
+- Print the md5 of `clickEnableGuarded` against a second baseline line in `docs/MAINTENANCE.md` ("enable guard md5 baseline: …"). Make a mismatch of either baseline **fail** the run (today it only prints, `run.sh:35-36`), and read each baseline by its own label (today the sed takes the first match, `run.sh:34`).
+- Add `enable-no-form.cjs` and `e2e-mock.mjs` to the explicit test list (`run.sh:45`), and the `models-json.cjs` lint to the release workflow's strict pass (`docs/BACKLOG.md`).
+
+### Layer 6: backward compatibility
+
+- A fixture settings file exported by 0.9.0 (create it from `MGC.buildConfig` at commit 9843257 and commit it under `extension/test/fixtures/`) imports into 0.10.0 with no error and no notice.
+- A 0.10.0 export parsed by the 0.9.0 `parseConfig` (load `constants.js` from `git show 9843257:extension/common/constants.js` in the test) gives `ok: true` and one notice for `timing.enable_confirm_ms`.
+- A file with `dry_enable_allowed: true` anywhere: never applied; a notice.
+- A 0.9.0 job record (no new fields) in the queue: the loop, the worker and the Runs page handle it.
+- The run log store: a v2 database written by 0.9.0 code (the fake IndexedDB, `test/lib/fake-idb.cjs`) opens in 0.10.0 without an upgrade, and its runs render on the Runs page.
+
+### Layer 7: review
+
+`sh extension/test/run.sh` with zero skips for the new files. A code review of the diff, with one pass on the two guards alone: every path to a model-page Enable click goes through `clickEnableGuarded`, and a dry run without the box cannot reach it.
+
+## Owner verification on the real console (after the release)
+
+On the installed 0.10.0 (store update, or ZIP plus the settings import):
+
+1. Options page: import the 0.9.0 settings file; check the questionnaire values, the timing and "Runs to keep".
+2. Runs page: the 0.9.0 runs are there (store update only; a ZIP install starts empty).
+3. Dry run, D1 box unticked, on a project with a model not enabled: the job ends `dry-run` "stopped before Enable"; the model is still not enabled.
+4. Full run, step-by-step on, one model in a project like run 1's: `done`; the model page shows the Studio button.
+5. The same full run again: the pair is left out.
+6. If a project with the questionnaire flow is available: a full run there still ends `done` through the Agreements page.
+
+## Phase 0, optional run 2 (owner, any time before step 4 above)
+
+Not needed to build. It records the text near Enable before the click and the click time, which can refine the step-by-step text and the default `enable_confirm_ms`. Use `scripts/phase0/capture_enable.snippet.js` (v2) on a model that is not enabled yet, in the same project as run 1 and, if possible, in a project where no Anthropic model was ever enabled. Steps: `scripts/phase0/README.md`.
 
 ## Files that change
 
 | File | Change |
 |---|---|
-| `extension/content/selectors.js` | `S.model.commitSign()` (Q4), `S.model.successSignal()` (Q1), `S.model.onEnableActivation()`, reuse of `S.agreements.failureDialogs` on the model page if Q5 says so |
-| `extension/content/actions.js` | `handleModelPage` post-click wait, `clickEnableGuarded`, dry-run stop, re-entry rule |
-| `extension/content/main.js` | `onRecord` with `enableCommitted`, badge plan text |
-| `extension/common/constants.js` | `JOB_UPDATE_FIELDS`, `CONFIRM_STEP.ENABLE`, phase and budget, `enable_confirm_ms`, models.json validation of `enablesWithoutForm` |
-| `extension/background/service-worker.js` | `purchaseOnRecord`, phase handling for the new phase |
-| `extension/models.json`, `scripts/models/fetch_models.py` | the flag; the fetch script keeps a hand-set flag across refreshes |
-| `extension/popup/popup.js`, `options/*` | label, start confirmation, new timing field |
-| `extension/test/run.sh` | the static check gets a second guard: `clickEnableGuarded` is the only caller of the commit click path, and its md5 is printed against a baseline in `docs/MAINTENANCE.md` |
-| `python/mgclick/flow.py` | the reference flow learns the same result (optional, for recon) |
-| `docs/dom-map.md`, `docs/MAINTENANCE.md`, `README.md`, `extension/README.md`, `store/LISTING.md`, `PRIVACY.md` check, `CHANGELOG.md`, `docs/BACKLOG.md` | the new path, the guard, the dry-run promise, the status table |
+| `extension/content/actions.js` | `handleModelPage` (re-entry, dry-run stop, step-by-step, post-click wait), `clickEnableGuarded` |
+| `extension/content/selectors.js` | `enableSuccessSnackbar`, `onEnableActivation`, the "Open in studio" fallback |
+| `extension/content/dom.js` | `D.enableClick` (the single click primitive for Enable) |
+| `extension/content/main.js` | `onRecord`, the model-page re-entry exception, badge text |
+| `extension/common/constants.js` | `PHASE.MODEL_ENABLE`, `CONFIRM_STEP.ENABLE` and label, `JOB_UPDATE_FIELDS`, `TIMING_KEYS`/`TIMING_BOUNDS`/defaults, `phaseBudgetsMs`, `NEVER_IMPORTED` |
+| `extension/background/service-worker.js` | `purchaseOnRecord` and its callers, `ENABLE_REFUSED_PREFIX`, `run.dryEnableAllowed`, phase and step checks, runtime watchdog floor |
+| `extension/popup/popup.*`, `extension/options/*` | the D1 box and confirmations, the timing field |
+| `extension/runs/runs.js` | only if a message needs a new label; no new status |
+| `extension/test/*` | layers 1-6 |
+| `python/mgclick/flow.py`, `python/README.md` | "Open in studio"; the `recon.py` warning |
+| `docs/dom-map.md` | a section "Conditional: Enable without the questionnaire" from run 1 |
+| `docs/MAINTENANCE.md` | the Enable guard, its md5 baseline, re-baselined Agree guard if touched |
+| `README.md`, `extension/README.md`, `store/*`, `CHANGELOG.md`, `docs/BACKLOG.md` | see "Release" |
 
-## Test plan (all of it runs in the cloud environment)
+## Review findings and where they are handled
 
-The cloud environment has Node 22, jsdom and Chromium with Playwright. It has no Google Cloud sign-in. So every test runs against fixture pages. The real console is checked once by the owner (Phase 4).
-
-### Layer 1: offline unit tests (`extension/test/*.cjs`, jsdom)
-
-Fixtures: a hand-made model page from the minimal HTML in `docs/dom-map.md` (no recon dump is needed, so these tests never skip). Once Phase 0 delivers dumps, a second fixture is cut from the real HTML and committed as a trimmed file (no project IDs, no account names).
-
-New file `extension/test/enable-no-form.cjs`, cases:
-
-1. Plain model, dry run: Enable clicked once, route change, flow continues (regression).
-2. Flagged model, dry run: Enable never clicked, job `dry-run` with the new message.
-3. Signed model (design B) not flagged, dry run: Enable never clicked.
-4. Flagged model, full run: one guarded click; the test script swaps the Enable wrapper for the Studio wrapper 2 s later; job `done`.
-5. The enabled state flickers (shows for one poll, then goes): no `done` until it holds for `enabledConfirmMs()`.
-6. Success snackbar before the page state: `done` at once.
-7. Refusal dialog after the click: `failed` with the refusal prefix.
-8. No signal until the timeout: `unverified`, never `failed`.
-9. Re-entry with `enableCommitted: true`: no second click; enabled page gives `done`, Enable button gives `unverified`.
-10. Guard refusals, one case each: dry-run run, `live_mode` switched off after start, other project in the URL, other model in the URL, dialog open, blocker present, button disabled, node replaced between the checks, Stop during the record round trip (record undone).
-11. Step-by-step: no click without a trusted Continue; an untrusted synthetic click is ignored; the user's own Enable click is judged and the extension does not click.
-
-### Layer 2: worker harness (`extension/test/worker-harness.mjs`)
-
-- `enableCommitted` on an `unverified` job leaves the pair out of the next run.
-- The new phase budget arms the watchdog; the options validation refuses a watchdog smaller than the new budget.
-- Export and import keep `enable_confirm_ms`.
-
-### Layer 3: UI pages (`extension/test/ui-pages.cjs`)
-
-- The "no form" label, the full-run start confirmation that lists flagged models, the new timing field.
-
-### Layer 4: mocked end-to-end in Chromium (new, `extension/test/e2e-mock.mjs`)
-
-Checked feasible in this environment on 2026-11-30: Playwright's Chromium loads the unpacked extension (`launchPersistentContext` with `--load-extension`, headless), its service worker starts, and `context.route('https://console.cloud.google.com/**')` serves fixture pages at the real console address, so the manifest's host match and the content scripts apply unchanged.
-
-The harness serves three fixture routes (model page, questionnaire, Agreements page) and a small script in each fixture that changes the DOM after a click: Enable opens the questionnaire for a plain model, or swaps to the Studio wrapper for a flagged model. It drives the real popup page (`chrome-extension://<id>/popup/popup.html?tab=1`), presses Start, and reads `chrome.storage.local` through the service worker. Runs: a dry run and a full run over two projects and three models (plain, flagged, already enabled), with step-by-step on and off. The harness asserts every job status, the click counts per fixture (counted by the fixture script) and that no error line is in the run log.
-
-This layer catches what jsdom cannot: real timers, real route changes in a single-page fixture, the worker's tab handling and the watchdog alarm.
-
-### Layer 5: review
-
-- Run `sh extension/test/run.sh` with zero skips for the new files.
-- A code review of the diff at a high effort level, with one pass on the guard alone: every path from the model handler to a commit click goes through `clickEnableGuarded`, and a dry run cannot reach it.
-- The md5 baselines of both guards are updated in `docs/MAINTENANCE.md` in the same commit that edits them.
-
-### Phase 4: owner check on the real console (your machine)
-
-1. `python/scripts/ext_dryrun.py` on a project list that includes a flagged model: every job `dry-run` or `skipped`, and the flagged model is still not enabled afterwards (look at the model page).
-2. One full run, step-by-step on, on the throwaway project: one plain model and one flagged model. Expect `done` for both.
-3. The same full run again: both pairs are left out (cross-run guard).
-
-## Phases
-
-| Phase | Where | Output |
+| # | Finding (separate review, 2026-11-30) | Handled in |
 |---|---|---|
-| 0 | Your machine, signed in | Dumps and answers to Q1 to Q7; the `dom-map.md` section |
-| 1 | Cloud | Owner decision on A, B or C; selectors and fixtures from the dumps |
-| 2 | Cloud | Guard, handler, worker, constants, popup; layers 1 to 3 green |
-| 3 | Cloud | Mocked end-to-end harness (layer 4); review (layer 5); docs and changelog; version 0.10.0 |
-| 4 | Your machine | Dry run and full run on the real console |
+| 1 | `recon.py` clicks Enable; `--after-enable-dumps` did not exist | Phase 0 now uses the DevTools snippet; `recon.py` warning (Design, Python reference) |
+| 2 | False `skipped` after a reload when the click is not on record | D4 `enableClicked` on every click; handler step 1 |
+| 3 | `onRecord` exit makes model-page re-entry unreachable | Design, the run loop |
+| 4 | Dry run can enable a model and report `done` | D1; D2 dry-run row; handler step 2 |
+| 5 | How the content script learns a per-model flag | Removed: no per-model flag (F2, D7); the D1 box travels in `run.dryEnableAllowed` |
+| 6 | New timeout breaks the watchdog check | D6; Timing |
+| 7 | Retryable errors after the click | Handler step 6; tests 5-6 |
+| 8 | Field naming; `purchaseOnRecord` callers; undo branch | D4; Design, the worker |
+| 9 | `REFUSED_PREFIX` location and wording; models.json validation location | D5; per-model flag removed |
+| 10 | Consent blocker precedence; `D.click` "agree" rule | D8; Selectors |
+| 11 | `run.sh` guard check not concrete; md5 mismatch does not fail | Layer 5 |
+| 12 | Mocked end-to-end proves wiring only | Layer 4 says so; the owner verification covers the real console |
+| 13 | Doc lines that become false | Release |
 
 ## Risks
 
-- A wrong success detector reports `done` for a model that is not enabled. Mitigation: the two-poll hold, a fixture from real HTML, and the Phase 4 check.
-- A dry run that enables a model, if design C applies and the owner picks C2 with a wrong "form known" list. Mitigation: the owner's decision is explicit and the start confirmation lists every model whose Enable click can commit.
-- The console changes the flow per region or per account. Mitigation: the timeout ends `unverified`, never `failed`, and the pair is left out of later runs.
+- A wrong success signal reports `done` for a model that is not enabled. Mitigation: the tag swap with the two-poll hold, or the exact success snackbar; the owner verification, step 4.
+- The console changes the flow per region, account or time. Mitigation: every unclear outcome after a click ends `unverified`, never `failed`, and the pair is left out of later runs.
+- A ZIP install loses the purchased-pairs memory and the run logs of the store install. Mitigation: release notes and README; the cross-run guard rebuilds from the new install's runs; the model page's enabled state still skips enabled pairs.
+- The D1 box (option 2) is ticked by mistake. Mitigation: unchecked on every popup open, an extra confirmation at Start, never imported, and the run stops at the first model that was enabled.
+
+## Open questions (owner; none blocks the build except D1)
+
+1. D1: option 1, 2 or 3.
+2. Can an enabled model be disabled again in the console? If not, every real-console test uses up one project and model pair.
+3. Did run 1's project enable any Anthropic model through the questionnaire before? (Helps explain F2; not needed for the design.)

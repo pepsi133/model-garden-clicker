@@ -1,7 +1,7 @@
 # Scoping 04: models that are enabled by the Enable click alone (no questionnaire)
 
 Date: 2026-11-30. Base: `main` at 9843257 (0.9.0). Branch: `claude/happy-fermi-3t3r9l`.
-Status: **plan, ready to build after decision D1.** Not built. Reviewed once by a separate agent (its findings are folded in; the list is in "Review findings and where they are handled").
+Status: **built as 0.10.0** on branch `claude/ecstatic-turing-ncxwf2` (2026-12-01), with **D1 = option 1** (the owner's answer). Not released: the tag and the store upload are the owner's steps. See "Build notes" at the end for where the build differs from this plan. Reviewed once by a separate agent before the build (its findings are folded in; the list is in "Review findings and where they are handled").
 
 ## Handoff: read this first (for the session that builds it)
 
@@ -63,7 +63,7 @@ Not known, and not needed to build (the design is safe without them): the click-
 
 ## Decisions
 
-**D1 (owner, open): what a dry run does at Enable.** Ask the owner before you build.
+**D1 (owner, answered 2026-12-01: option 1): what a dry run does at Enable.**
 
 | Option | Dry run at Enable | Effect |
 |---|---|---|
@@ -320,3 +320,20 @@ Not needed to build. It records the text near Enable before the click and the cl
 1. D1: option 1, 2 or 3.
 2. Can an enabled model be disabled again in the console? If not, every real-console test uses up one project and model pair.
 3. Did run 1's project enable any Anthropic model through the questionnaire before? (Helps explain F2; not needed for the design.)
+
+## Build notes (2026-12-01)
+
+Built with D1 = option 1: a dry run never clicks Enable. So the parts of this plan that exist only for option 2 were not built: the popup box, `run.dryEnableAllowed`, the `NEVER_IMPORTED` names and the "DRY RUN: the Enable click enabled the model" result. A dry run with step-by-step on shows no panel at Enable; it ends `dry-run` at once.
+
+Where the build differs from the plan, and why:
+
+1. **A pending Enable outcome counts as a possible purchase.** The plan sets `enableCommitted` only from the content script. A Stop, the watchdog or a failed result that arrives while the job waits after its click (phase `model_enable`, `enableClicked` on record) would then end the job `stopped` or `failed` and forget the pair. The worker now commits the pending click in those cases (`K.enablePending`, `commitPendingEnable`) and ends the job `unverified`.
+2. **The run records keep the new fields.** `RL.RESULT_FIELDS` (`common/runlog.js`) is a whitelist; without `enableClicked`, `enableClickedByUser` and `enableCommitted` in it, the cross-run guard could not see an enabled pair in the run records. No schema change: `DB_VERSION` stays 2.
+3. **The Enable guard also undoes its record on a changed node and on a Stop during the record round trip.** The Agree guard does not (its comment explains why); for Enable, a record left behind would count as a pending outcome.
+4. **A blocker after the click ends the job `unverified`**, never `failed`: the click happened, and nothing proves it did not enable the model.
+5. **`D.click` refuses any element inside `vertex-ai-request-access-button`**, so `D.enableClick` (called only from `clickEnableGuarded`) is the only way to that button.
+6. **Layer 4 (`e2e-mock.mjs`) uses a local HTTPS server**, mapped to `console.cloud.google.com` with Chromium's `--host-resolver-rules`, not `context.route()`. `context.route()` does not see the first load of a tab that the extension creates; that load went to the network (the real console, through the session proxy). The fixture questionnaire is a stub: the e2e run proves that the plain flow reaches the questionnaire route; the fill and the Agreements page are proven by the jsdom suites (BACKLOG entry). The release workflow does not run this file (no browser there); `run.sh` runs it and it skips without Playwright, Chromium or openssl.
+7. **Layer 6 reads a committed snapshot** of the 0.9.0 `constants.js` and `runlog.js` (`extension/test/fixtures/v0.9.0/`) instead of `git show`, so the test also runs in a shallow clone.
+8. **Owner decision outside this plan: the version number.** The repository has a published GitHub release **v1.0.0** (2026-10-29), built from branch `claude/sharp-volta-r0t5ep`, which `main` does not contain. This build follows the plan (`main` at 0.9.0, version 0.10.0). If 1.0.0 is on the Chrome Web Store or installed anywhere, 0.10.0 is a lower version: the store refuses it and Chrome does not update to it. Decide before the tag: release this as 0.10.0 from `main`, or port it onto the 1.0.0 line as a higher version.
+9. Screenshot `store/screenshots/04-dry-run-agreements.png` shows the 0.9.0 dry run's stop point (the Agreements page). The README now says so; retake or drop it before the next store upload.
+

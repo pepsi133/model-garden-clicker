@@ -609,6 +609,37 @@ body > div.cdk-overlay-container > ... >
 - Do not confuse its `Enable` with the model page's `Enable`: scope the
   model-page search outside `mat-dialog-container`.
 
+## Conditional: Enable without the questionnaire (Phase 0 run 1, 2026-11-30)
+
+Recorded with the read-only DevTools snippet
+`scripts/phase0/capture_enable.snippet.js` (v1) in the owner's Chrome, on
+`claude-haiku-4-5` in one project (redacted). The owner clicked Enable by
+hand. Details: `docs/scoping/04-enable-without-form.md`, "Evidence".
+
+| t (s from start) | What the page showed |
+|---|---|
+| 0 | `vertex-ai-request-access-button` present. No `vai-model-garden-call-to-action-button-stack` was found around it. |
+| 39 | Snackbar: "Enabling model, it may take a few seconds." |
+| 44 | Snackbar gone. |
+| 47 | `vertex-ai-request-access-button` gone, `vertex-ai-open-generation-ai-studio-button` present. Snackbar: "The model is enabled successfully." |
+| 59 | The stack renders its labels: "Open in studio", "Open notebook", "View code". |
+
+- The click enabled the model with no questionnaire, no Agreements page, no
+  dialog, no URL change and no reload. No "Enabled" chip showed.
+- In October the same model needed the questionnaire (runs 185228 to
+  190153 above). Whether the click enables the model depends on the
+  project, the billing account or the organization, not on the model.
+- The Studio link now reads "Open in studio" (it read "Open in Agent
+  Studio" in October). `S.model.isAlreadyEnabled()` checks the wrapper tag
+  first, then accepts both texts, case-insensitively.
+- The extension's signals after its Enable click (0.10.0): the wrapper swap
+  (held for two polls) or the snackbar whose text starts with "The model is
+  enabled" (`S.model.enableSuccessSnackbar()`). The "Enabling model" snackbar
+  is logged only: it is not success.
+- Not recorded: the text near Enable before the click, the exact
+  click-to-success time (under 47 s; about 8 s from the first snackbar), the
+  shape of a refusal on this path, and a reload during the enable.
+
 ## Conditional: extra consent banner (Fable 5.1)
 
 Recorded on the `claude-fable-5-1` model page (run 20261008-004621,

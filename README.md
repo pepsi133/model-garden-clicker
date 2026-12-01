@@ -25,7 +25,7 @@ One console tab opens and the jobs run in order, one project and model pair at a
 ```text
 MG Clicker [DRY RUN] job 2/4 · my-project · claude-haiku-4-5 · 00:37
 step: waiting for Enable button · 12 s / 60 s
-then: click Enable, then the questionnaire · next job: my-project · claude-sonnet-4-6
+then: stop before Enable (dry run) · next job: my-project · claude-sonnet-4-6
 ```
 
 Leave that tab alone while a run is active. The extension refuses to act on a page that is not the job's project, and a job whose page changed under it ends `failed`.
@@ -36,11 +36,18 @@ With **Step-by-step confirmation** on, the extension fills a page and then stops
 
 ![Step-by-step panel on the filled questionnaire: Continue clicks Next, Stop ends the run](store/screenshots/03-step-by-step-panel.png)
 
-### 4. A dry run ends on the Agreements page
+### 4. A dry run stops before Enable
 
-The job clicks Enable, fills the questionnaire, clicks Next, checks that the Agreements page is its own (project, product and exact model version), ticks the terms checkbox and stops. Agree is never clicked in a dry run. The job ends `dry-run`. With step-by-step on, the panel ends with **Next job** and **Stop** instead of moving on by itself.
+Since 0.10.0 a dry run opens each model page and stops before the Enable button. In some projects the Enable click alone enables the model, with no questionnaire and no Agreements page, so a dry run never clicks it. The job ends `dry-run`, or `skipped` when the model page already shows the model as enabled. A dry run no longer fills the questionnaire.
 
-![Dry run on the Agreements page: the terms checkbox ticked, Agree untouched, the panel's Stop](store/screenshots/04-dry-run-agreements.png)
+In a full run the job clicks Enable through its own guard. Then one of two things happens:
+
+- The questionnaire opens. The job fills it, clicks Next, checks that the Agreements page is its own (project, product and exact model version), ticks the terms checkbox and clicks Agree.
+- The model page shows the model as enabled ("Open in studio", or the console's "The model is enabled successfully."). The job ends `done`.
+
+The screenshot shows the Agreements page with the terms checkbox ticked and Agree untouched, the stop point of a dry run before 0.10.0.
+
+![The Agreements page: the terms checkbox ticked, Agree untouched, the panel's Stop](store/screenshots/04-dry-run-agreements.png)
 
 ### 5. Read the results
 
@@ -50,9 +57,9 @@ The popup lists one row per job. **Open in a tab** shows the same page in a norm
 
 | Status | Meaning |
 |---|---|
-| `dry-run` | Stopped on the Agreements page with the checkbox ticked; Agree not clicked. |
-| `done` | Full run: Agree clicked and the console's "Successfully purchased" dialog seen. |
-| `unverified` | Full run: Agree clicked (or the console reported a purchase), no confirmation seen. Check that project by hand. Later runs leave the pair out. |
+| `dry-run` | Dry run: stopped on the model page before Enable; nothing clicked. |
+| `done` | Full run: Agree clicked and the console's "Successfully purchased" dialog seen. Or: Enable clicked and the model page then showed the model as enabled, with no questionnaire. |
+| `unverified` | Full run: Agree or Enable clicked (or the console reported a purchase), no confirmation seen. Check that project by hand. Later runs leave the pair out. |
 | `skipped` | The model was already enabled in that project, or an earlier run recorded the pair as done or skipped. |
 | `failed` | The reason is in the message: a rejected field, a page that was not the job's, a timeout, a console error dialog. |
 | `stopped` | You pressed Stop, or the extension was reloaded during the run. |
@@ -83,25 +90,29 @@ sequenceDiagram
     Popup->>Worker: start, with the mode the banner shows
     loop one job per project and model pair
         Worker->>Tab: open the model page
-        Tab->>Tab: click Enable, fill the questionnaire, click Next
-        Tab->>Tab: tick the terms checkbox
         alt DRY RUN
-            Tab-->>Worker: dry-run (Agree not clicked)
+            Tab-->>Worker: dry-run (Enable not clicked)
         else FULL RUN
-            Tab->>Tab: click Agree once, guarded
-            Tab-->>Worker: done, unverified or failed
+            Tab->>Tab: click Enable once, guarded
+            alt the model page shows the model as enabled
+                Tab-->>Worker: done (no questionnaire)
+            else the questionnaire opens
+                Tab->>Tab: fill the questionnaire, click Next, tick the terms checkbox
+                Tab->>Tab: click Agree once, guarded
+                Tab-->>Worker: done, unverified or failed
+            end
         end
     end
     Worker-->>Popup: results table and log
 ```
 
-If the console opens its "Enable APIs" dialog (the Agent Platform API is not enabled in the project yet), the extension clicks that dialog's Enable button, waits for it to close and continues. Some model pages need a manual consent step before Enable works: any extra checkbox on the model, questionnaire or Agreements page (the terms box, the questionnaire's own form and its dropdown panel excepted), an accept button in a console banner, or a dialog checkbox labelled with consent wording. Such a job ends `failed` at once with a message that quotes it, and nothing in it is clicked. A permission error shown by the console ends the job `failed` with `missing permission:` and the console's words. While either shows, nothing is clicked, not even the "Enable APIs" dialog's Enable. Once Agree was clicked (or the console reported a purchase), a job never ends `failed` unless the console itself refused the purchase: it ends `unverified`, and later runs leave that pair out.
+If the console opens its "Enable APIs" dialog (the Agent Platform API is not enabled in the project yet), the extension clicks that dialog's Enable button, waits for it to close and continues. Some model pages need a manual consent step before Enable works: any extra checkbox on the model, questionnaire or Agreements page (the terms box, the questionnaire's own form and its dropdown panel excepted), an accept button in a console banner, or a dialog checkbox labelled with consent wording. Such a job ends `failed` at once with a message that quotes it, and nothing in it is clicked. A permission error shown by the console ends the job `failed` with `missing permission:` and the console's words. While either shows, nothing is clicked, not even the "Enable APIs" dialog's Enable. Once Agree was clicked (or the console reported a purchase), a job never ends `failed` unless the console itself refused the purchase: it ends `unverified`, and later runs leave that pair out. The same holds after an Enable click whose outcome is not clear: the job ends `unverified`.
 
 ## Modes
 
-**DRY RUN** is the default and the box is ticked in the options page. The job stops on the Agreements page with the checkbox ticked. Nothing is approved, purchased or enabled. Use it to check that the form is filled the way you want.
+**DRY RUN** is the default and the box is ticked in the options page. The job stops on the model page before Enable. Neither Enable nor Agree is clicked, and no model is approved, purchased or enabled. If the "Enable APIs" dialog shows, its own Enable is still clicked: it enables the Agent Platform API in the project, not a model. Use it to check the project IDs, the access and which models are already enabled. (Before 0.10.0 a dry run clicked Enable and stopped on the Agreements page. In some projects that click enables the model, so 0.10.0 stopped doing it.)
 
-**FULL RUN** is the box unticked (or the popup banner switched, which asks for a confirmation). Starting a run asks once more. The extension then clicks Agree once per job. Agree accepts the publisher's terms and makes a Marketplace purchase that bills the project. The click only happens when every line below holds:
+**FULL RUN** is the box unticked (or the popup banner switched, which asks for a confirmation). Starting a run asks once more. The extension then clicks Enable once per job, through its own guard. In some projects that click enables the model at once, and the job ends there. Otherwise the extension clicks Agree once per job. Agree accepts the publisher's terms and makes a Marketplace purchase that bills the project. The click only happens when every line below holds:
 
 ```text
 click Agree only when
@@ -133,9 +144,9 @@ Sign in to the Google Cloud console in the same Chrome profile with an account t
 
 ## Safety
 
-- Dry-run mode is the default. In dry-run mode the extension never clicks Agree.
-- A full run (the DRY RUN box unticked, or the popup banner switched to MODE: FULL RUN) clicks Agree and makes Marketplace purchases that bill the project. It asks for a confirmation when you press Start.
-- Agree is clicked through one guarded function and at most once per job; the offline tests check that no other code path reaches the button.
+- Dry-run mode is the default. In dry-run mode the extension never clicks Enable or Agree.
+- A full run (the DRY RUN box unticked, or the popup banner switched to MODE: FULL RUN) clicks Enable and Agree and makes Marketplace purchases that bill the project. In some projects the Enable click enables the model at once. A full run asks for a confirmation when you press Start.
+- Enable and Agree are each clicked through one guarded function and at most once per job; the offline tests check that no other code path reaches either button.
 - The extension stores values only in local browser storage. It does not sync values to an account and sends nothing to the developer or to anyone else.
 - The extension asks for host access to the console origin only (`https://console.cloud.google.com/*`) plus `storage` and `alarms`; the install prompt mentions no browsing history.
 - Read [`PRIVACY.md`](PRIVACY.md) for the privacy policy.

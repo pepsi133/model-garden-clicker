@@ -257,7 +257,10 @@ sh extension/test/run.sh
 ```
 
 `run.sh` runs `node --check` on every extension file, greps the Agree
-guard, then runs ten test files. The first, `models-json.cjs`, lints
+and Enable guards (and fails on a guard md5 that differs from its
+baseline), then runs thirteen test files. `e2e-mock.mjs`, the last, loads
+the extension into Playwright's Chromium against local fixture pages; it
+skips where Playwright, Chromium or openssl is missing. The first, `models-json.cjs`, lints
 `extension/models.json` without jsdom. The page tests build a jsdom window from
 `page.html` of a recorded run, restore the values from `forms.json`, load
 the content scripts into it and call the selectors and handlers. Every

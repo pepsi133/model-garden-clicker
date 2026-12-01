@@ -21,6 +21,16 @@ an account and nothing is sent anywhere by the extension itself.
 After editing any file in this folder, click the reload icon on the
 extension's card in `chrome://extensions`.
 
+**A release ZIP next to, or instead of, the Chrome Web Store install.** An
+unpacked copy has another extension id, and with it its own local storage
+and its own IndexedDB. Settings move between the two only through the
+options page's **Export settings** and **Import settings**. The run logs and
+the purchased-pairs memory (the pairs an earlier run bought or enabled) do
+**not** move. Before a full run on the ZIP install, tick only pairs that are
+not done yet, or download the old install's run logs from its Runs page
+first. The model page's own enabled-state check still skips a model that is
+already enabled.
+
 ## Fill in the options
 
 1. Right-click the extension icon and choose **Options**, or click the
@@ -51,10 +61,12 @@ extension's card in `chrome://extensions`.
 ## Modes
 
 The options page has one mode control, a checkbox labelled **DRY RUN**
-that is ticked by default. While it is ticked the extension fills the forms
-but never approves or enables anything, and stops on the Agreements page.
-Unticked means a **full run**: the extension clicks Agree, which makes
-purchases that bill the project. The popup's header shows the mode as
+that is ticked by default. While it is ticked the extension opens each
+model page and stops before Enable: in some projects the Enable click alone
+enables the model (0.10.0, `docs/scoping/04-enable-without-form.md`), so a
+dry run never clicks Enable or Agree and never approves or enables a model.
+Unticked means a **full run**: the extension clicks Enable and Agree, which
+makes purchases that bill the project. The popup's header shows the mode as
 **MODE: DRY RUN** (neutral) or **MODE: FULL RUN** (red), and a full run asks
 for a confirmation when you click Start. The mode cannot be changed while a
 run is active: stop the run first. (Internally the setting is stored as
@@ -238,17 +250,15 @@ unchanged: the same permissions, no `web_accessible_resources`, no
    whatever project or model it shows, whether it reported its own job or
    the watchdog ended that job unreported; the navigation always brings a
    fresh page, and if it never lands the watchdog ends the job.
-6. In a dry run the extension clicks Enable as soon as the button is present
-   and enabled and no "Enable APIs" dialog is showing, fills the
-   questionnaire, clicks Next, checks that the Agreements page is the job's
-   own (the job's project and the product the questionnaire was for from
-   the URL at once; the model's exact name and version from the rendered
-   Purchase summary, waited for together with the terms checkbox and the
-   Agree button), ticks the terms checkbox and stops the instant the tick
-   is verified. It never clicks Agree. The results table marks the job
-   `dry-run`; if the page was not the job's, the job is marked `failed`
-   with the reason instead (a summary that never names the model fails
-   after `agreements_ready_ms`).
+6. In a dry run the extension waits for the model page to show an Enable
+   button that can be clicked (present, enabled, no "Enable APIs" dialog)
+   or the enabled state, and stops there. It never clicks Enable or Agree.
+   The results table marks the job `dry-run` (or `skipped` when the model is
+   already enabled). Before 0.10.0 a dry run clicked Enable, filled the
+   questionnaire and stopped on the Agreements page with the terms checkbox
+   ticked; in some projects the Enable click enables the model at once, so
+   0.10.0 stopped doing it. The questionnaire fill is now tested by a full
+   run with step-by-step on: the panel before Next shows the filled form.
 7. Click **Stop** at any time to end the run after the current action.
    **Pause**, next to Stop while a run is active, lets the current job
    finish and starts no new one; the button then reads **Resume**, and the
@@ -384,10 +394,38 @@ consent checkbox; see `docs/BACKLOG.md`). The extension never clicks a
 disabled Enable button. When Enable is disabled and an unchecked checkbox
 is on the page, the job is marked `failed` at once with a message naming
 the manual step; a disabled Enable with no such checkbox is waited for
-(`model_ready_ms`, three attempts) and then fails with a timeout. When an
-Enable click does not open the questionnaire within `nav_ms` the job is
-marked `failed` with a message that says so. Complete the step by hand in
-the console, then start the job again.
+(`model_ready_ms`, three attempts) and then fails with a timeout. Complete
+the step by hand in the console, then start the job again.
+
+### The Enable click (0.10.0)
+
+In some projects the model page's Enable click enables the model at once:
+no questionnaire, no Agreements page, no dialog. The console shows "Enabling
+model, it may take a few seconds.", then swaps the Enable button for "Open in
+studio" and shows "The model is enabled successfully." Whether a click does
+this depends on the project, the billing account or the organization, not on
+the model, so the extension treats every Enable click as one that can enable
+the model:
+
+- A dry run never clicks Enable.
+- In a full run the click goes through its own guard, `clickEnableGuarded()`
+  (the same checks as the Agree guard: the run, the mode now and at Start,
+  the job, the phase `model_enable`, the page's project and model, no open
+  dialog, no blocker, the button, and with step-by-step on a trusted
+  Continue). The click is recorded on the job (`enableClicked`) before it is
+  made. A model page that finds that record never clicks again; it judges
+  the page instead.
+- After the click the job waits up to `enable_confirm_ms` (default 90 s)
+  for the first of: the questionnaire route (the flow goes on as before);
+  the enabled state, held for two polls (`done`, "enabled: Enable clicked
+  and the enabled state seen on the model page (no questionnaire)"); the
+  success snackbar (`done`); the console's refusal dialog (`failed`,
+  "Enable refused by the console: ..."). A blocker, the timeout or any error
+  ends the job `unverified`. Every one of these except the questionnaire
+  route and the refusal records `enableCommitted`: the cross-run guard then
+  leaves the pair out of later runs, as after an Agree click.
+- A Stop, the watchdog or a reload while the job waits after the click ends
+  it `unverified` with `enableCommitted` recorded.
 
 If the console shows its "Enable APIs" dialog (the Agent Platform API must
 be enabled in the project), the extension clicks that dialog's Enable button,
@@ -404,9 +442,10 @@ options page and start again.
 The next job starts the instant a result is recorded (the `settle_ms`
 setting can add a pause). Each phase of a job has a ten-minute watchdog
 (`watchdog_min`). A job that produces no result in that time is marked
-`failed` (or `unverified` when Agree had already been clicked) and the run
-moves on. If the model is already enabled for a project the job is marked
-`skipped`; the enabled state (the "Open in Agent Studio" link with no
+`failed` (or `unverified` when Agree had already been clicked, or Enable
+was clicked and its outcome was not known yet) and the run moves on. If the
+model is already enabled for a project the job is marked `skipped`; the
+enabled state (the "Open in studio" or "Open in Agent Studio" link with no
 Enable button) must hold for two poll intervals and at least 500 ms first
 (`poll_ms` is 250 by default), because the console can render that link a
 poll before the Enable button.
@@ -461,18 +500,24 @@ popup's header button on **slow mode**), the extension fills each page and
 then waits for you. The badge in the worker tab turns into a panel with a
 summary of the step and two buttons:
 
+- before **Enable**, in a full run, once the model page shows an Enable
+  button that can be clicked: **Continue** makes the extension click Enable
+  (in some projects that enables the model at once); **Stop** ends the run.
+  A click on the console's own Enable instead is seen and judged; the
+  extension then does not click;
 - before **Next**, once the questionnaire is filled and valid: **Continue**
   makes the extension click Next; **Stop** ends the run;
 - before **Agree**, in a full run, once the terms checkbox is ticked:
   **Continue** makes the extension click Agree (the purchase); **Stop** ends
   the run;
-- in a dry run there is no Agree to confirm: once the terms checkbox is
-  ticked the panel shows the dry-run message with **Next job** and **Stop**.
+- a dry run stops before Enable, so it shows no panel. (A dry run that
+  reaches the Agreements page, because you clicked Enable by hand, has no
+  Agree to confirm: once the terms checkbox is ticked the panel shows the dry-run message with **Next job** and **Stop**.
   The job ends `dry-run` on either; **Next job** lets the run go on, **Stop**
   stops the run after this job (the worker honours that stop only with the
   result of the job that is current, so a late result for an earlier job
   can never stop the run after a later one). The job does not end until
-  you press one.
+  you press one.)
 
 Only a click or keyboard activation that the browser marks as trusted
 (`event.isTrusted`: a real pointer click, Enter or Space on the focused
@@ -535,8 +580,10 @@ is active.
 
 ## Switch to a full run
 
-1. Run at least one dry run and check that the form is filled correctly on the
-   Agreements page.
+1. Run at least one dry run to check the project IDs and access. A dry run
+   stops before Enable (0.10.0), so it does not show the filled form: run the
+   first full run with step-by-step on and check the form on the panel
+   before Next.
 2. Open the options page, untick **DRY RUN**, click **Save**. The mode cannot
    be changed while a run is active: stop the run first.
 3. The popup banner now reads **MODE: FULL RUN** in red. Starting a run asks
@@ -544,7 +591,8 @@ is active.
 4. The mode is fixed when the run starts: the popup sends the mode its
    banner showed (and, for a full run, that you confirmed), and the run is
    refused if the saved setting changed in between. In a full run the
-   extension clicks Agree once per job, and only when the page is the
+   extension clicks Enable once per job through its own guard (see "The
+   Enable click"); when the questionnaire opens, it clicks Agree once per job, and only when the page is the
    Agreements page of the job's project, product and model (exact version:
    a Claude Sonnet 5 job is refused on a Claude Sonnet 5.5 page), the terms
    checkbox is verified checked, the run is still the one that was started
@@ -620,9 +668,10 @@ every use and fall back to the constants when nothing is stored.
 | `agreements_ready_ms` | 45000 | 1000-600000 | Purchase summary naming the model, terms checkbox and Agree button rendered on the Agreements page. |
 | `confirm_ms` | 60000 | 1000-600000 | Full run only: success or error dialog after Agree; used in full only when no dialog appears. |
 | `agree_grace_ms` | 15000 | 1000-600000 | Full run only: after an error dialog that is not the console's refusal, how long a success dialog may still arrive before the job is `unverified`; bounded by `confirm_ms`. |
+| `enable_confirm_ms` | 90000 | 10000-600000 | Full run only (0.10.0): after the model page's Enable click, the questionnaire route, the enabled state or the success snackbar; the job is `unverified` when none comes. |
 | `poll_ms` | 250 | 50-5000 | Poll interval of the page loop and of every wait above. |
 | `settle_ms` | 0 | 0-60000 | Pause between a job's result and the next job's navigation. |
-| `watchdog_min` | 10 | 1-60 | Per-phase watchdog (minutes); a phase without a result in that time fails the job. |
+| `watchdog_min` | 10 | 1-60 | Per-phase watchdog (minutes); a phase without a result in that time fails the job. A stored value that does not exceed the longest phase budget (a value saved by an older version) is raised for the run and logged once. |
 
 ## Files
 

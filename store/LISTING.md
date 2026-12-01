@@ -32,16 +32,16 @@ with the public GitHub URL before pasting. Package version: 0.9.0
     1. Open the options page and type the questionnaire values once. Click Save. They stay in this browser's local extension storage.
     2. Click the toolbar icon. Paste project IDs, one per line, and tick the models, or click "latest" to tick the newest model of each line. Every project and model pair becomes one job. A deep link fills in the project IDs and models after a confirmation; it never starts a run or changes a setting (https://github.com/pepsi133/model-garden-clicker#deep-links).
     3. Click Start. One console tab opens and the jobs run in order. A dark badge in the corner of that tab shows the job, the current step with its timeout, and what comes next.
-    4. For each job the extension opens the model page, clicks Enable, fills the questionnaire with your saved values, clicks Next and ticks the terms checkbox on the Agreements page.
+    4. For each job the extension opens the model page. In a full run it clicks Enable, fills the questionnaire with your saved values, clicks Next and ticks the terms checkbox on the Agreements page. In some projects the Enable click alone enables the model, with no questionnaire; the job then ends there.
     5. What happens then depends on the mode (below). The popup shows one result per job: dry-run, done, unverified, skipped (already enabled, or done or skipped in an earlier run), failed (with the reason) or stopped. The popup's log keeps the last 50 lines; the Runs page keeps every run's full log, in this browser only, and saves it as a text file on request.
 
     MODES
 
-    DRY RUN is the default. The job stops on the Agreements page with the checkbox ticked. Agree is never clicked, so nothing is approved, purchased or enabled. Use it to check that the form is filled the way you want.
+    DRY RUN is the default. The job opens the model page and stops before Enable. Neither Enable nor Agree is clicked, so no model is approved, purchased or enabled. Use it to check the project IDs, your access and which models are already enabled.
 
-    FULL RUN is a separate setting: untick the DRY RUN box in the options page (or switch the popup's mode banner) and confirm again when you press Start. The extension then clicks Agree once per job. Agree accepts the publisher's terms and makes a Marketplace purchase that bills the project. Agree is clicked only when the page is the Agreements page of the job's own project, product and exact model version and the terms checkbox is verified ticked. The job is done when the console reports "Successfully purchased".
+    FULL RUN is a separate setting: untick the DRY RUN box in the options page (or switch the popup's mode banner) and confirm again when you press Start. The extension then clicks Enable once per job. In some projects that click enables the model at once, and the job is done when the model page shows it as enabled. Otherwise the extension fills the questionnaire and clicks Agree once per job. Agree accepts the publisher's terms and makes a Marketplace purchase that bills the project. Agree is clicked only when the page is the Agreements page of the job's own project, product and exact model version and the terms checkbox is verified ticked. The job is done when the console reports "Successfully purchased".
 
-    Step-by-step confirmation works in either mode. The extension fills each page and waits for you: a panel in the console tab offers Continue and Stop before Next, and before Agree in a full run. In a dry run the panel ends with Next job and Stop. If you click the console's own button instead, the extension notices and continues.
+    Step-by-step confirmation: in a full run the extension waits for you before Enable, before Next and before Agree. A panel in the console tab offers Continue and Stop. If you click the console's own button instead, the extension notices and continues.
 
     WHAT IT STORES
 
@@ -174,17 +174,16 @@ re-review cycle. The recommended answer avoids that with a single tick.
 
     Model Garden Clicker acts only on pages of https://console.cloud.google.com, inside a Google Cloud project that the signed-in user owns or administers. It does nothing on any other site.
 
-    No test account is provided: a Google Cloud project with a billing account is needed to reach the Model Garden enablement flow, and a shared account would expose that billing account. Any Google Cloud project you own shows the same pages; no special test page is needed. The default DRY RUN mode lets you watch the whole flow without any purchase: the extension stops on the Agreements page and never clicks Agree.
+    No test account is provided: a Google Cloud project with a billing account is needed to reach the Model Garden enablement flow, and a shared account would expose that billing account. Any Google Cloud project you own shows the same pages; no special test page is needed. The default DRY RUN mode makes no purchase and enables nothing: the extension opens the model page and stops before Enable. The questionnaire and the Agreements page are reached only in a full run, because in some projects the Enable click alone enables the model.
 
     Steps:
     1. Install the extension and pin its icon. Sign in to https://console.cloud.google.com in the same Chrome profile with an account that can enable models in your project.
-    2. Click the icon, then click Options. Fill the questionnaire fields with any values (a business name, a website starting with https://, an email, a country, an industry, intended users, a use case, and No for the Acceptable Use Policy question). Leave DRY RUN ticked. Tick "Step-by-step confirmation" if you want the extension to wait for you before each Next. Click Save.
+    2. Click the icon, then click Options. Fill the questionnaire fields with any values (a business name, a website starting with https://, an email, a country, an industry, intended users, a use case, and No for the Acceptable Use Policy question). Leave DRY RUN ticked. Click Save.
     3. Click the icon again. The header reads MODE: DRY RUN. Paste one project ID into the text area. Tick one model, for example Claude Haiku 4.5. Click Start.
     4. The extension opens one console tab at the model's Model Garden page. A dark badge in the bottom-right corner shows the job, the current step with its timeout and what comes next. If the console asks to enable the Agent Platform API, the extension clicks that dialog's Enable button and continues.
-    5. The extension clicks Enable, fills the questionnaire with the saved values and clicks Next. With step-by-step on, the badge becomes a panel with Continue and Stop; press Continue to let it click Next.
-    6. On the Agreements page it ticks the terms checkbox and stops. The Agree button is never clicked in a dry run. The popup's results table marks the job "dry-run". If the model is already enabled in the project the job is marked "skipped" instead.
-    7. Click Stop in the popup at any time to end a run. Nothing is purchased, approved or enabled in DRY RUN mode.
+    5. The extension waits for the model page's Enable button and stops before it. Neither Enable nor Agree is clicked in a dry run. The popup's results table marks the job "dry-run". If the model is already enabled in the project the job is marked "skipped" instead.
+    6. Click Stop in the popup at any time to end a run. No model is purchased, approved or enabled in DRY RUN mode.
 
-    To see the full run (optional, bills your project): open Options, untick DRY RUN, Save; the popup banner turns red and Start asks for a confirmation. In a full run the extension clicks Agree once per job and reports "done" when the console's "Successfully purchased" dialog appears.
+    To see the full run (optional, can bill your project): open Options, untick DRY RUN, tick "Step-by-step confirmation", Save; the popup banner turns red and Start asks for a confirmation. The panel waits before Enable: press Continue. In some projects the Enable click enables the model at once and the job reports "done". Otherwise the extension fills the questionnaire, waits before Next and before Agree, clicks Agree once and reports "done" when the console's "Successfully purchased" dialog appears.
 
     Source code: https://github.com/pepsi133/model-garden-clicker

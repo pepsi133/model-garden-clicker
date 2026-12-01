@@ -4,6 +4,40 @@ One block per GitHub release. Copy everything between a version heading and the 
 
 ---
 
+## v0.10.0
+
+### Changed
+- A dry run stops before the model page's Enable button. In some projects
+  the Enable click alone enables the model, with no questionnaire, so a dry
+  run never clicks it. The job ends `dry-run` (or `skipped` when the model is
+  already enabled). To check the filled questionnaire, run the first full run
+  with step-by-step on.
+- In a full run the Enable click is guarded like Agree: one click per job,
+  recorded first, checked against the run, the mode, the page's project and
+  model, open dialogs and blockers. With step-by-step on, the panel also
+  waits before Enable.
+- The "already enabled" check accepts the console's new "Open in studio"
+  link.
+
+### Added
+- A full-run job that the Enable click enabled ends `done`. The job waits up
+  to `enable_confirm_ms` (new, default 90 s) for the questionnaire, the
+  enabled state or "The model is enabled successfully." Anything unclear
+  ends it `unverified`, and later runs leave that pair out.
+
+### Before you update
+- Version 0.9.0 clicks Enable in a dry run. In a project where that click
+  enables the model, 0.9.0 enables it and reports `failed`. Do not run
+  0.9.0 dry runs on such projects.
+- The update needs no new permission, and settings, run logs and the
+  purchased-pairs memory stay as they are. The popup's model selection is
+  cleared once.
+- A release ZIP loaded as an unpacked extension has its own storage: import
+  the settings file there. Its run logs and purchased-pairs memory start
+  empty, so tick only pairs that are not done yet.
+
+---
+
 ## v0.8.0
 
 ### Added

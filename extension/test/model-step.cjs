@@ -6,8 +6,10 @@
  *     poll of becoming enabled, with no fixed delay;
  *   - an "Enable APIs" dialog that opens while the handler waits is cleared
  *     first, then the model Enable is clicked;
- *   - an Enable click that does not leave the model page within nav_ms ends
- *     the job at once (fatal, no retry) with a message naming a manual step;
+ *   - (0.10.0) a dry run never clicks Enable: the job ends dry-run; a full
+ *     run's Enable click that neither leaves the model page nor shows the
+ *     enabled state within enable_confirm_ms ends the job unverified (no
+ *     retry, the click may have enabled the model);
  *   - (H1) a page whose URL names another model than the job's is fatal
  *     at once, before any enabled-state or Enable decision;
  *   - (R6) the enabled state must hold for enabledConfirmMs() (two polls,
@@ -22,6 +24,12 @@
 "use strict";
 const E = require("./lib/env.cjs");
 const { ok, skip } = E;
+const { liveCtx } = require("./lib/live-ctx.cjs");
+// 0.10.0: a dry run never clicks the model page's Enable (in some projects
+// it enables the model at once). The click cases below run as a FULL RUN
+// (liveCtx); with no route change in jsdom the wait after the click ends
+// unverified after enable_confirm_ms (ENABLE_CONFIRM, short here).
+const UNVERIFIED_AFTER_ENABLE = /^Enable clicked but neither the questionnaire nor the enabled state appeared within/;
 
 const MODEL_URL = "https://console.cloud.google.com/agent-platform/publishers/anthropic/model-garden/claude-haiku-4-5?project=proj-one";
 
@@ -48,15 +56,17 @@ function armEnable(env) {
   const plain = E.envFromSnapshot("A", "01-model-page");
   if (!plain) skip("handleModelPage on run A", "recon dump not present");
   else {
-    plain.K.TIMEOUTS.NAV = 150;
+    plain.K.TIMEOUTS.ENABLE_CONFIRM = 150;
+    const dry = armEnable(plain);
+    const dryResult = await plain.A.handleModelPage(ctxFor(plain));
+    ok(dry() === 0 && dryResult && dryResult.status === "dry-run" && /stopped before Enable/.test(dryResult.message), "(0.10.0) dry run: Enable not clicked, the job ends dry-run", JSON.stringify(dryResult));
     const clicks = armEnable(plain);
-    const ctx = ctxFor(plain);
-    let err = null;
-    try { await plain.A.handleModelPage(ctx); } catch (e) { err = e; }
-    ok(clicks() === 1, "Enable clicked exactly once", clicks());
-    ok(err && plain.D.isFatal(err) && /Enable was clicked but the questionnaire did not open within 0 s/.test(err.message) && /manual step/.test(err.message), "no page change in jsdom: fatal with the manual-step message (no retry)", err && err.message);
-    ok(ctx.marks.join(" | ") === "action started: click Enable | action done: Enable clicked", "timing marks for the click were made (the loop stamps them with +ms)", ctx.marks.join(" | "));
-    ok(ctx.steps.join() === "clicking Enable" && ctx.phases.join() === "model", "step named for the badge, phase set to model");
+    const ctx = liveCtx(plain, { job: { projectId: plain.S.urlProject() } });
+    const result = await plain.A.handleModelPage(ctx);
+    ok(clicks() === 1, "full run: Enable clicked exactly once", clicks());
+    ok(result && result.status === "unverified" && UNVERIFIED_AFTER_ENABLE.test(result.message), "no page change in jsdom: unverified (no retry, the click may have enabled the model)", JSON.stringify(result));
+    ok(ctx.marks.slice(0, 2).join(" | ") === "action started: click Enable | action done: Enable clicked", "timing marks for the click were made (the loop stamps them with +ms)", ctx.marks.join(" | "));
+    ok(ctx.steps.join() === "clicking Enable" && ctx.phases.join() === "model,model_enable", "step named for the badge, phase model then model_enable", ctx.phases.join());
     plain.win.close();
   }
 
@@ -124,20 +134,20 @@ function armEnable(env) {
     env.win.close();
     // (a2) the production ratio: poll 250 ms, the Enable button rendered 300 ms after the Studio link (one poll later): clicked, not skipped.
     env = E.makeEnv({ html: studioPage(), url: MODEL_URL });
-    env.K.TIMEOUTS.MODEL_READY = 3000; env.K.TIMEOUTS.NAV = 100; env.K.URL_POLL_MS = 250;
+    env.K.TIMEOUTS.MODEL_READY = 3000; env.K.TIMEOUTS.ENABLE_CONFIRM = 100; env.K.URL_POLL_MS = 250;
     setTimeout(() => { env.document.getElementById("stack").insertAdjacentHTML("beforeend", ENABLE); }, 300);
     let err = null; result = null;
-    try { result = await env.A.handleModelPage(ctxFor(env)); } catch (e) { err = e; }
-    ok(result === null && err && env.D.isFatal(err) && /Enable was clicked but/.test(err.message) && !!env.S.model.enableButton(), "(R6 margin) poll 250 ms, Enable button 300 ms after the Studio link: not skipped; Enable clicked", err ? err.message.slice(0, 80) : JSON.stringify(result));
+    try { result = await env.A.handleModelPage(liveCtx(env)); } catch (e) { err = e; }
+    ok(!err && result && result.status === "unverified" && UNVERIFIED_AFTER_ENABLE.test(result.message) && !!env.S.model.enableButton(), "(R6 margin) poll 250 ms, Enable button 300 ms after the Studio link: not skipped; Enable clicked (full run)", err ? err.message.slice(0, 80) : JSON.stringify(result));
     env.win.close();
     // (b) the Studio link renders one poll before the request-access button (the shell's render order): not skipped, Enable clicked.
     env = E.makeEnv({ html: studioPage(), url: MODEL_URL });
-    env.K.TIMEOUTS.MODEL_READY = 2000; env.K.TIMEOUTS.NAV = 100; env.K.URL_POLL_MS = 20;
-    setTimeout(() => { env.document.getElementById("stack").insertAdjacentHTML("beforeend", ENABLE); }, 100);
+    env.K.TIMEOUTS.MODEL_READY = 2000; env.K.TIMEOUTS.ENABLE_CONFIRM = 100; env.K.URL_POLL_MS = 20;
+    const clicksB = { n: 0 };
+    setTimeout(() => { env.document.getElementById("stack").insertAdjacentHTML("beforeend", ENABLE); env.S.model.enableButton().addEventListener("click", () => { clicksB.n += 1; }); }, 100);
     err = null; result = null;
-    try { result = await env.A.handleModelPage(ctxFor(env)); } catch (e) { err = e; }
-    const clickedEnable = !!env.S.model.enableButton();
-    ok(result === null && err && env.D.isFatal(err) && /Enable was clicked but/.test(err.message) && clickedEnable, "Studio link first, Enable button 100 ms later: not skipped; Enable clicked (then the missing page change fails it)", err ? err.message.slice(0, 80) : JSON.stringify(result));
+    try { result = await env.A.handleModelPage(liveCtx(env)); } catch (e) { err = e; }
+    ok(!err && result && result.status === "unverified" && clicksB.n === 1, "Studio link first, Enable button 100 ms later: not skipped; Enable clicked once (then unverified: no page change)", err ? err.message.slice(0, 80) : `${JSON.stringify(result)} clicks ${clicksB.n}`);
     env.win.close();
     // (c) the Studio link seen once, gone on the next poll, back later: the clock restarts.
     env = E.makeEnv({ html: studioPage(), url: MODEL_URL });
@@ -159,15 +169,15 @@ function armEnable(env) {
   {
     // Enable rendered disabled first, enabled 120 ms later: clicked right after.
     const env = E.makeEnv({ html: page(), url: MODEL_URL });
-    env.K.TIMEOUTS.MODEL_READY = 2000; env.K.TIMEOUTS.NAV = 100; env.K.URL_POLL_MS = 20;
+    env.K.TIMEOUTS.MODEL_READY = 2000; env.K.TIMEOUTS.ENABLE_CONFIRM = 100; env.K.URL_POLL_MS = 20;
     const btn = env.S.model.enableButton();
     let clickedAt = null; btn.addEventListener("click", () => { clickedAt = Date.now(); });
     const t0 = Date.now();
     setTimeout(() => { btn.removeAttribute("aria-disabled"); btn.classList.remove("mat-mdc-button-disabled"); }, 120);
-    let err = null;
-    try { await env.A.handleModelPage(ctxFor(env)); } catch (e) { err = e; }
+    let err = null, result = null;
+    try { result = await env.A.handleModelPage(liveCtx(env)); } catch (e) { err = e; }
     ok(clickedAt !== null && clickedAt - t0 >= 120 && clickedAt - t0 < 600, "a disabled Enable is not clicked; it is clicked within a poll of becoming enabled", clickedAt && (clickedAt - t0) + " ms");
-    ok(err && env.D.isFatal(err) && /manual step/.test(err.message), "then the missing page change is a clean failure", err && err.message);
+    ok(!err && result && result.status === "unverified" && UNVERIFIED_AFTER_ENABLE.test(result.message), "then no page change and no enabled state: unverified, never a retry", err ? err.message : JSON.stringify(result));
     env.win.close();
   }
   {
@@ -241,25 +251,25 @@ function armEnable(env) {
   else {
     const { S, D } = cards;
     ok(D.qa('mat-radio-button, [role="radio"]').length > 0 && S.model.uncheckedCheckbox() === null, "the page has radio cards and no unchecked checkbox", D.qa('mat-radio-button, [role="radio"]').length);
-    cards.K.TIMEOUTS.NAV = 100; cards.K.URL_POLL_MS = 20;
+    cards.K.TIMEOUTS.ENABLE_CONFIRM = 100; cards.K.URL_POLL_MS = 20;
     const clicks = armEnable(cards);
-    let err = null;
-    try { await cards.A.handleModelPage(ctxFor(cards)); } catch (e) { err = e; }
-    ok(clicks() === 1 && err && D.isFatal(err) && /Enable was clicked but/.test(err.message) && !/consent checkbox/.test(err.message), "Enable clicked once as on any plain page; only the missing page change fails it", err && err.message.slice(0, 90));
+    let err = null, result = null;
+    try { result = await cards.A.handleModelPage(liveCtx(cards, { job: { projectId: S.urlProject() } })); } catch (e) { err = e; }
+    ok(clicks() === 1 && !err && result && result.status === "unverified" && !/consent checkbox/.test(result.message), "full run: Enable clicked once as on any plain page; no page change: unverified", err ? err.message.slice(0, 90) : JSON.stringify(result));
     cards.win.close();
   }
   {
     // The Enable APIs dialog opens while the handler waits: its Enable is clicked, then the model Enable.
     const env = E.makeEnv({ html: page().replace(' aria-disabled="true" class="mat-mdc-button-disabled"', ""), url: MODEL_URL });
-    env.K.TIMEOUTS.NAV = 100; env.K.TIMEOUTS.MODEL_READY = 2000; env.K.URL_POLL_MS = 20;
+    env.K.TIMEOUTS.ENABLE_CONFIRM = 100; env.K.TIMEOUTS.MODEL_READY = 2000; env.K.URL_POLL_MS = 20;
     env.document.body.insertAdjacentHTML("beforeend", '<div class="cdk-overlay-container"><mat-dialog-container role="dialog"><apis-enabler><h1 matdialogtitle> Enable APIs </h1><div matdialogactions><button> Cancel </button><button> Enable </button></div></apis-enabler></mat-dialog-container></div>');
     const order = [];
     env.S.model.enableButton().addEventListener("click", () => order.push("model Enable"));
     for (const b of env.D.qa("mat-dialog-container button")) b.addEventListener("click", () => { order.push("dialog " + env.D.text(b)); env.D.q(".cdk-overlay-container").remove(); });
-    let err = null;
-    try { await env.A.handleModelPage(ctxFor(env)); } catch (e) { err = e; }
-    ok(order.join(", ") === "dialog Enable, model Enable", "dialog Enable first, then the model Enable, no extra wait", order.join(", "));
-    ok(err && env.D.isFatal(err), "then the missing page change is a clean failure", err && err.message);
+    let err = null, result = null;
+    try { result = await env.A.handleModelPage(liveCtx(env)); } catch (e) { err = e; }
+    ok(order.join(", ") === "dialog Enable, model Enable", "full run: dialog Enable first, then the model Enable, no extra wait", order.join(", "));
+    ok(!err && result && result.status === "unverified", "then no page change: unverified", err ? err.message : JSON.stringify(result));
     env.win.close();
   }
 

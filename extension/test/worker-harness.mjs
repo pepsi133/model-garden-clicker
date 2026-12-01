@@ -204,13 +204,24 @@ r = await msg({ type: K.MSG.STOP }); await settle();
 assert(SETTLE_MS === 0, "shipped JOB_SETTLE_MS is 0: the next job starts the instant a result is recorded");
 
 // 13b. advanced timing from storage: watchdog minutes and settle delay come from KEYS.TIMING, invalid values fall back
-store.timing = { watchdog_min: 3, settle_ms: 60, poll_ms: "fast", nav_ms: -5 };
+// Small budgets (each phase well under 2 min with the dialog wait) so a 3-minute watchdog is valid.
+const SMALL = { model_ready_ms: 5000, nav_ms: 5000, api_dialog_close_ms: 5000, form_ready_ms: 5000, form_valid_ms: 500, next_button_ms: 500, agreements_ready_ms: 5000, confirm_ms: 5000, enable_confirm_ms: 10000 };
+store.timing = Object.assign({ watchdog_min: 3, settle_ms: 60, poll_ms: "fast" }, SMALL);
 r = await msg(START(["proj-one", "proj-two"], ["claude-haiku-4-5"])); await settle();
 assert(alarm && alarm.delayInMinutes === 3, "watchdog armed with watchdog_min from the stored timing (3)");
 pending = msg({ type: K.MSG.JOB_RESULT, runId: runId(), jobIndex: 0, status: "dry-run", message: "x" }, store.tab_id); await settle();
 assert(store.current.jobIndex === 0 && store.current.phase === "finished", "stored settle_ms holds the advance");
 await pending; await settle();
 assert(store.current.jobIndex === 1, "advanced after the stored settle_ms");
+r = await msg({ type: K.MSG.STOP }); await settle();
+// 0.10.0: a stored watchdog that no longer exceeds the longest phase budget (default
+// budgets: 375 s + 120 s dialog wait) is raised at runtime to that budget plus one minute, logged once per run.
+store.timing = { watchdog_min: 3, settle_ms: 0 };
+r = await msg(START(["proj-one", "proj-two"], ["claude-haiku-4-5"])); await settle();
+assert(alarm && alarm.delayInMinutes === 10, "a stored watchdog_min of 3 under the default budgets: this run uses 10 min (ceil(495 s / 60) + 1)");
+assert(store.log.filter((l) => /the stored watchdog \(3 min\) does not exceed the longest phase budget \(9 min\); this run uses 10 min/.test(l.msg)).length === 1, "the raise is logged once", JSON.stringify(store.log.map((l) => l.msg)));
+await msg({ type: K.MSG.SET_PHASE, runId: runId(), jobIndex: 0, phase: "model" }, store.tab_id); await settle();
+assert(alarm && alarm.delayInMinutes === 10 && store.log.filter((l) => /the stored watchdog/.test(l.msg)).length === 1, "re-armed on a phase change with the same raise, not logged again");
 r = await msg({ type: K.MSG.STOP }); await settle();
 // the two keys the worker reads, both invalid, fall back to the constants while the run proceeds
 store.timing = { watchdog_min: "x", settle_ms: -1, poll_ms: 60 };
@@ -1086,5 +1097,100 @@ try {
 } finally {
   globalThis.fetch = realFetch;
 }
+// 33. (0.10.0) the Enable click that enables a model with no questionnaire (docs/scoping/04-enable-without-form.md, layer 2).
+fakeIDB.reset(); store.queue = []; store.run = null; delete store.purchased_pairs; delete store.timing;
+{
+  const startOne = async (project) => { r = await msg(START([project], ["claude-haiku-4-5"], false, true)); await settle(); return runId(); };
+  const upd = (fields) => msg({ type: K.MSG.JOB_UPDATE, runId: runId(), jobIndex: 0, fields }, store.tab_id);
+  const phase = (p, awaiting) => msg(awaiting ? { type: K.MSG.SET_PHASE, runId: runId(), jobIndex: 0, phase: p, awaiting } : { type: K.MSG.SET_PHASE, runId: runId(), jobIndex: 0, phase: p }, store.tab_id);
+  const result = (status, message) => msg({ type: K.MSG.JOB_RESULT, runId: runId(), jobIndex: 0, status, message }, store.tab_id);
+  const pairs = () => store.purchased_pairs || [];
+  // (a) the phase and the step are accepted; the phase arms the watchdog, the step pauses it
+  await startOne("en-phase");
+  r = await phase("model_enable"); await settle();
+  assert(r.ok === true && store.current.phase === "model_enable" && alarm && alarm.delayInMinutes === K.WATCHDOG_MINUTES, "33a phase model_enable is accepted and arms the watchdog");
+  r = await phase("awaiting_confirmation", "enable"); await settle();
+  assert(r.ok === true && store.current.awaiting === "enable" && store.queue[0].awaiting === "enable" && alarm === null, "33a awaiting_confirmation with step enable is accepted; the watchdog is paused: " + JSON.stringify(alarm));
+  assert(store.log.some((l) => /waiting for your confirmation before Enable \(watchdog paused\)/.test(l.msg)), "33a the wait is logged with the step label Enable");
+  assert(K.phaseBudgetsMs(K.TIMING_DEFAULTS).model_enable === 100000 && K.validateTiming({}).ok, "33a the model_enable budget is enable_confirm_ms + 10 s (100 s) and the defaults still validate");
+  r = await msg({ type: K.MSG.STOP }); await settle();
+  // (b) enableClicked alone (the questionnaire flow) is not a purchase; the pair is not remembered
+  await startOne("en-plain");
+  await phase("model_enable"); await upd({ enableClicked: true }); await phase("questionnaire"); await settle();
+  assert(!pairs().includes("en-plain/claude-haiku-4-5") && store.log.some((l) => /job 0: Enable click recorded/.test(l.msg)), "33b enableClicked alone: logged, not in the purchased-pairs memory");
+  await result("failed", "gave up on questionnaire page after 3 attempts: x"); await settle();
+  assert(store.queue[0].status === "failed", "33b a failed questionnaire after a plain Enable click stays failed (nothing committed)");
+  r = await msg(START(["en-plain"], ["claude-haiku-4-5"], false, false)); await settle();
+  assert(store.queue[0].status === "running", "33b control: the pair is attempted again");
+  r = await msg({ type: K.MSG.STOP }); await settle();
+  // (c) enableCommitted on an unverified job: remembered; the next Start leaves it out
+  await startOne("en-unv");
+  await phase("model_enable"); await upd({ enableClicked: true }); await upd({ enableCommitted: true }); await settle();
+  assert(pairs().includes("en-unv/claude-haiku-4-5") && store.log.some((l) => /the Enable click enabled the model or may have; recorded/.test(l.msg)), "33c enableCommitted puts the pair into the purchased-pairs memory");
+  await result("unverified", "Enable clicked but neither the questionnaire nor the enabled state appeared within 90 s; check manually"); await settle();
+  await nextStartLeavesOut("en-unv", "33c");
+  // (d) a done no-form job: left out by its done status
+  await startOne("en-done");
+  await phase("model_enable"); await upd({ enableClicked: true }); await upd({ enableCommitted: true });
+  await result("done", "enabled: Enable clicked and the enabled state seen on the model page (no questionnaire)"); await settle();
+  await nextStartLeavesOut("en-done", "33d");
+  // (e) Enable refused by the console: failed, the pair stays out of the memory and is attempted again
+  await startOne("en-refused");
+  await phase("model_enable"); await upd({ enableClicked: true }); await settle();
+  await result("failed", "Enable refused by the console: Action Required: Choose Different Billing Account"); await settle();
+  assert(store.queue[0].status === "failed" && store.queue[0].enableCommitted !== true && !pairs().includes("en-refused/claude-haiku-4-5"), "33e Enable refused: failed, nothing committed, not remembered: " + store.queue[0].message);
+  r = await msg(START(["en-refused"], ["claude-haiku-4-5"], false, false)); await settle();
+  assert(store.queue[0].status === "running", "33e the refused pair is attempted again");
+  r = await msg({ type: K.MSG.STOP }); await settle();
+  // (f) a Stop during the wait after the click (phase model_enable, enableClicked, no result yet): unverified, committed, remembered
+  await startOne("en-stop");
+  await phase("model_enable"); await upd({ enableClicked: true });
+  r = await msg({ type: K.MSG.STOP }); await settle();
+  assert(store.queue[0].status === "unverified" && store.queue[0].enableCommitted === true && /^the Enable click may have enabled the model but the run was stopped by user; no confirmation observed; check manually$/.test(store.queue[0].message) && pairs().includes("en-stop/claude-haiku-4-5"), "33f Stop while the Enable outcome is pending: unverified, enableCommitted, remembered: " + store.queue[0].message);
+  await nextStartLeavesOut("en-stop", "33f");
+  // (g) the watchdog during the wait: unverified, never failed
+  await startOne("en-dog");
+  await phase("model_enable"); await upd({ enableClicked: true }); await settle();
+  listeners.alarm[listeners.alarm.length - 1]({ name: K.WATCHDOG_ALARM }); await settle(); await settle();
+  assert(store.queue[0].status === "unverified" && /^the Enable click may have enabled the model but no result within \d+ minutes in phase model_enable; check manually$/.test(store.queue[0].message) && store.queue[0].enableCommitted === true, "33g the watchdog in phase model_enable: unverified, committed: " + store.queue[0].message);
+  await nextStartLeavesOut("en-dog", "33g");
+  // (h) a failed result in phase model_enable (an error before the handler's own result): unverified
+  await startOne("en-fail");
+  await phase("model_enable"); await upd({ enableClicked: true });
+  await result("failed", "tab shows project \"x\" instead of the job's project"); await settle();
+  assert(store.queue[0].status === "unverified" && /^the Enable click may have enabled the model but the job then ended failed/.test(store.queue[0].message), "33h a failed result while the Enable outcome is pending: unverified: " + store.queue[0].message);
+  await nextStartLeavesOut("en-fail", "33h");
+  // (i) the guard's undo (enableClicked false) with nothing else on record: no memory entry, a later failed result stays failed
+  await startOne("en-undo");
+  await phase("model_enable"); await upd({ enableClicked: true }); await upd({ enableClicked: false }); await settle();
+  await result("failed", "Enable not clicked: a console dialog is open"); await settle();
+  assert(store.queue[0].status === "failed" && !pairs().includes("en-undo/claude-haiku-4-5"), "33i the undone click: failed stays failed, not remembered");
+  // (j) the undo does not take out a pair with an Agree click on record
+  await startOne("en-undo-agree");
+  await phase("model_enable"); await upd({ agreeClicked: true }); await upd({ enableClicked: false }); await settle();
+  assert(pairs().includes("en-undo-agree/claude-haiku-4-5"), "33j an Enable undo keeps a pair whose Agree click is on record");
+  r = await msg({ type: K.MSG.STOP }); await settle();
+  // (k) run records: a stopped job with enableCommitted is left out; an "Enable refused" one is attempted
+  fakeIDB.reset(); store.queue = []; store.run = null; delete store.purchased_pairs;
+  const S33 = Date.UTC(2026, 10, 30, 12, 0, 0);
+  await RL.create({ runId: "g33", startedAt: S33, live: true }, [], false);
+  await RL.update("g33", { finishedAt: S33 + 1, reason: "stopped by user", results: [
+    { projectId: "rec-en-commit", modelSlug: "claude-haiku-4-5", status: "stopped", enableClicked: true, enableCommitted: true, message: "x" },
+    { projectId: "rec-en-refused", modelSlug: "claude-haiku-4-5", status: "failed", enableClicked: true, enableCommitted: true, message: "Enable refused by the console: x" },
+    { projectId: "rec-en-plain", modelSlug: "claude-haiku-4-5", status: "failed", enableClicked: true, message: "x" }
+  ] });
+  r = await msg(START(["rec-en-commit", "rec-en-refused", "rec-en-plain"], ["claude-haiku-4-5"], false, false)); await settle();
+  const q33 = Object.fromEntries(store.queue.map((j) => [j.projectId, j]));
+  assert(q33["rec-en-commit"].leftOut === "done" && q33["rec-en-refused"].status !== "skipped" && q33["rec-en-plain"].status !== "skipped", "33k records: enableCommitted left out; the Enable refusal and a plain Enable click attempted: " + JSON.stringify(store.queue.map((j) => [j.projectId, j.status])));
+  r = await msg({ type: K.MSG.STOP }); await settle();
+  // (l) a 0.9.0 job record (no enable fields) in the queue is handled as before
+  fakeIDB.reset(); store.queue = []; store.run = null;
+  await startOne("old-job");
+  store.queue[0] = { projectId: "old-job", modelSlug: "claude-haiku-4-5", modelName: null, status: "running", phase: "model", message: "", startedAt: Date.now(), finishedAt: null, productId: null, agreeClicked: false };
+  r = await msg({ type: K.MSG.STOP }); await settle();
+  assert(store.queue[0].status === "stopped" && store.queue[0].enableCommitted === undefined, "33l a 0.9.0 job record with no enable fields is stopped as before");
+  fakeIDB.reset(); store.queue = []; store.run = null; delete store.purchased_pairs;
+}
+
 finished = true;
 console.log(`ALL WORKER CHECKS PASSED (${n} passed, 0 failed, 0 skipped)`);

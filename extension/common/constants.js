@@ -47,7 +47,8 @@
   /* Job phases, written to storage as current.phase. */
   MGC.PHASE = {
     NAVIGATE: "navigate",           // worker navigated the tab; waiting for the model page
-    MODEL: "model",                 // on the model page, clicking "Enable"
+    MODEL: "model",                 // on the model page, waiting for Enable or the enabled state
+    MODEL_ENABLE: "model_enable",   // full run: the guarded Enable click and the wait for its outcome (questionnaire route, enabled state, or a refusal)
     QUESTIONNAIRE: "questionnaire", // filling the form, clicking "Next"
     AGREEMENTS: "agreements",       // on the Agreements page
     AWAITING_CONFIRMATION: "awaiting_confirmation", // step-by-step: the page is filled, the panel waits for Continue (current.awaiting names the step)
@@ -56,11 +57,12 @@
 
   /* Steps a step-by-step run pauses before (current.awaiting / job.awaiting). */
   MGC.CONFIRM_STEP = {
+    ENABLE: "enable",               // the model page's Enable button (full run only: in some projects it enables the model at once)
     NEXT: "next",                   // the questionnaire's Next button
     AGREE: "agree",                 // the Agreements page's Agree button (full run only)
     NEXT_JOB: "next-job"            // dry run: the Agreements page is done; "Next job" or "Stop" ends the job
   };
-  MGC.CONFIRM_STEP_LABEL = { next: "Next", agree: "Agree", "next-job": "Next job" };
+  MGC.CONFIRM_STEP_LABEL = { enable: "Enable", next: "Next", agree: "Agree", "next-job": "Next job" };
   /* A trusted Continue older than this no longer satisfies the Agree guard. */
   MGC.CONTINUE_MAX_AGE_MS = 5 * 60 * 1000;
 
@@ -68,9 +70,9 @@
   MGC.STATUS = {
     PENDING: "pending",
     RUNNING: "running",
-    DONE: "done",                   // live mode: Agree clicked and confirmation observed
-    UNVERIFIED: "unverified",       // live mode: Agree clicked, no confirmation observed in time
-    DRY_RUN: "dry-run",             // dry run: stopped on the Agreements page before Agree
+    DONE: "done",                   // live mode: Agree clicked and confirmation observed, or Enable clicked and the enabled state seen (no questionnaire)
+    UNVERIFIED: "unverified",       // live mode: Agree or Enable clicked, no confirmation observed in time
+    DRY_RUN: "dry-run",             // dry run: stopped on the model page before Enable (or, after a manual Enable, on the Agreements page before Agree)
     SKIPPED: "skipped",             // model already enabled for this project
     FAILED: "failed",
     STOPPED: "stopped"
@@ -151,9 +153,54 @@
    * `agreeClickedByUser` records that the user clicked the console's own
    * Agree while the step-by-step panel was waiting; `purchaseObserved`
    * records that the console reported a purchase with no Agree activation
-   * seen (the cross-run guard counts it as done). The trusted Continue
+   * seen (the cross-run guard counts it as done); `enableClicked` is
+   * recorded by the Enable guard before every model-page Enable click (a
+   * re-entered model page never clicks again); `enableCommitted` records
+   * that the Enable click enabled the model or may have (the enabled state
+   * appeared, or the wait after the click ended without the questionnaire):
+   * a possible purchase, as agreeClicked is. A record without these fields
+   * (every 0.9.0 record) reads as false. The trusted Continue
    * itself is recorded only in the content script's memory, for the guard. */
-  MGC.JOB_UPDATE_FIELDS = ["productId", "agreeClicked", "agreeClickedByUser", "purchaseObserved", "step"];
+  MGC.JOB_UPDATE_FIELDS = ["productId", "agreeClicked", "agreeClickedByUser", "purchaseObserved", "enableClicked", "enableClickedByUser", "enableCommitted", "step"];
+
+  /**
+   * A possible purchase on record for a job: the extension's Agree click
+   * (agreeClicked), a purchase the console reported (purchaseObserved), or
+   * an Enable click that enabled the model or may have (enableCommitted).
+   * Such a job never ends failed or stopped (it ends unverified, check by
+   * hand), and the cross-run guard counts its pair as done. A 0.9.0 record
+   * has no enable fields: they read as false.
+   */
+  MGC.purchaseOnRecord = function (job) {
+    return !!job && (job.agreeClicked === true || job.purchaseObserved === true || job.enableCommitted === true);
+  };
+  /**
+   * True while a job's Enable click is on record and its outcome is not
+   * known yet: the job is in phase model_enable (the wait after the
+   * click). `current` is the run's current record, or the job's own phase
+   * is used. Once the route reaches the questionnaire the phase changes
+   * and the click no longer counts (the questionnaire flow committed
+   * nothing yet).
+   */
+  MGC.enablePending = function (job, current) {
+    if (!job || job.enableClicked !== true || job.enableCommitted === true) return false;
+    const phase = current && typeof current.phase === "string" ? current.phase : job.phase;
+    return phase === MGC.PHASE.MODEL_ENABLE;
+  };
+  /** purchaseOnRecord, or an Enable click whose outcome is still pending. */
+  MGC.mayHavePurchased = function (job, current) {
+    return MGC.purchaseOnRecord(job) || MGC.enablePending(job, current);
+  };
+  /** The words for such a job's messages: "Agree was clicked", "the console reported a purchase" or "the Enable click may have enabled the model". */
+  MGC.onRecordWords = function (job) {
+    if (job && job.agreeClicked === true) return "Agree was clicked";
+    if (job && job.purchaseObserved === true) return "the console reported a purchase";
+    if (job && (job.enableCommitted === true || job.enableClicked === true)) return "the Enable click may have enabled the model";
+    return "the console reported a purchase";
+  };
+
+  /* The full-run warning about the Enable click (popup confirmations, mode tooltip). */
+  MGC.ENABLE_COMMITS_NOTE = "In some projects the Enable click enables the model at once.";
 
   MGC.CONSOLE_BASE = "https://console.cloud.google.com";
   MGC.MODEL_PATH_PREFIX = "/agent-platform/publishers/anthropic/model-garden/";
@@ -186,7 +233,8 @@
     AGREEMENTS_READY: 45000,  // terms checkbox rendered
     CONFIRM: 60000,           // confirmation or error dialog after Agree (live mode only)
     AGREE_GRACE: 15000,       // after Agree: how long a success dialog may still arrive once an error dialog that is not the console's refusal opened (live mode only; bounded by CONFIRM)
-    API_DIALOG_CLOSE: 120000  // "Enable APIs" dialog to close after its Enable
+    API_DIALOG_CLOSE: 120000, // "Enable APIs" dialog to close after its Enable
+    ENABLE_CONFIRM: 90000     // after the model page's Enable (full run): the questionnaire route, the enabled state or the success snackbar
   };
 
   /*
@@ -210,6 +258,7 @@
   MGC.URL_POLL_MS = 250;                    // content script loop and every D.waitFor poll
   MGC.ENABLED_CONFIRM_MIN_MS = 500;         // model page: the "already enabled" state must hold at least this long (and two polls) before a job is skipped
   MGC.MAX_ATTEMPTS_PER_PAGE = 3;
+  MGC.ENABLE_SNACKBAR_GRACE_MS = 10000;    // after the "model is enabled" snackbar: how long the wrapper swap is waited for (the job is done either way)
   MGC.JOB_SETTLE_MS = 0;                    // pause between a job's result and the next job's navigation (0 = none)
   MGC.RECOVER_DELAY_MS = 1500;              // worker start -> check for a run left mid-settle by a terminated worker
 
@@ -229,6 +278,7 @@
     agreements_ready_ms: ["TIMEOUTS", "AGREEMENTS_READY"],
     confirm_ms: ["TIMEOUTS", "CONFIRM"],
     agree_grace_ms: ["TIMEOUTS", "AGREE_GRACE"],
+    enable_confirm_ms: ["TIMEOUTS", "ENABLE_CONFIRM"],
     poll_ms: ["URL_POLL_MS"],
     settle_ms: ["JOB_SETTLE_MS"],
     watchdog_min: ["WATCHDOG_MINUTES"]
@@ -244,6 +294,7 @@
     agreements_ready_ms: [1000, 600000],
     confirm_ms: [1000, 600000],
     agree_grace_ms: [1000, 600000],
+    enable_confirm_ms: [10000, 600000],
     poll_ms: [50, 5000],
     settle_ms: [0, 60000],
     watchdog_min: [1, 60]
@@ -260,6 +311,9 @@
    *   model          attempts x (model_ready + nav) + one more model_ready
    *                  after the "Enable APIs" dialog was cleared mid-wait;
    *   questionnaire  attempts x (form_ready + form_valid + next_button + nav);
+   *   model_enable   enable_confirm + ENABLE_SNACKBAR_GRACE_MS (the wait
+   *                  after the Enable click runs once: its end is the job's
+   *                  result or the questionnaire route);
    *   agreements     attempts x agreements_ready + confirm (the confirm wait
    *                  runs once: its end is the job's result).
    * The watchdog must exceed the largest of these plus api_dialog_close.
@@ -268,6 +322,7 @@
     const n = MGC.MAX_ATTEMPTS_PER_PAGE;
     return {
       model: n * (t.model_ready_ms + t.nav_ms) + t.model_ready_ms,
+      model_enable: (t.enable_confirm_ms || MGC.TIMING_DEFAULTS.enable_confirm_ms) + MGC.ENABLE_SNACKBAR_GRACE_MS,
       questionnaire: n * (t.form_ready_ms + t.form_valid_ms + t.next_button_ms + t.nav_ms),
       agreements: n * t.agreements_ready_ms + t.confirm_ms
     };

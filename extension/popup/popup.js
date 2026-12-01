@@ -67,7 +67,7 @@
     const o = await chrome.storage.local.get(KEYS.SETTINGS);
     const live = Object.assign({}, K.DEFAULT_SETTINGS, o[KEYS.SETTINGS] || {}).live_mode === true;
     if (!live) {
-      const ok = confirm("Switch to FULL RUN? In a full run the extension clicks Agree and makes Marketplace purchases that bill the project. Starting a full run asks once more.");
+      const ok = confirm(`Switch to FULL RUN? In a full run the extension clicks Enable and Agree and makes Marketplace purchases that bill the project. ${K.ENABLE_COMMITS_NOTE} Starting a full run asks once more.`);
       if (!ok) return;
     }
     const r = await K.saveSettings(chrome.storage.local, { live_mode: !live });
@@ -98,8 +98,8 @@
     setIf("icon-warning", (el) => { el.style.display = on ? "none" : ""; });
     const lock = running ? " A run is in progress: stop it before changing this." : "";
     btn.title = on
-      ? `slow mode: step-by-step confirmation is on. The extension fills each page and waits for your Continue before Next and before Agree. Click for ${offName} (no pauses).${lock}`
-      : `${offName}: step-by-step confirmation is off. The extension runs each job through without pausing: no Continue before Next, and in a full run no Continue before Agree. Click for slow mode (a Continue before Next and before Agree).${lock}`;
+      ? `slow mode: step-by-step confirmation is on. The extension fills each page and waits for your Continue before Next and, in a full run, before Enable and before Agree. Click for ${offName} (no pauses).${lock}`
+      : `${offName}: step-by-step confirmation is off. The extension runs each job through without pausing: no Continue before Next, and in a full run no Continue before Enable or Agree. Click for slow mode (a Continue before Next, Enable and Agree).${lock}`;
   }
 
   /* ---------------------------------------------------------- models.json */
@@ -442,8 +442,8 @@
       mode.className = "mode " + (live ? "live" : "dry");
       mode.setAttribute("aria-pressed", live ? "true" : "false");
       mode.title = live
-        ? `Full run: the extension clicks Agree and makes purchases that bill the project. Click to switch to DRY RUN.${lock}`
-        : `Dry run: fills the forms, stops on the Agreements page, never clicks Agree. Click to switch to FULL RUN (asks for confirmation).${lock}`;
+        ? `Full run: the extension clicks Enable and Agree and makes purchases that bill the project. ${K.ENABLE_COMMITS_NOTE} Click to switch to DRY RUN.${lock}`
+        : `Dry run: opens each model page and stops before Enable; never clicks Enable or Agree. Click to switch to FULL RUN (asks for confirmation).${lock}`;
     });
     renderStepToggle(settings.step_by_step === true, running, K.stepOffName(settings));
 
@@ -617,6 +617,8 @@
         // a job that fails. The worker lowercases every slug it runs, so the
         // comparison is case-insensitive too (an extra slug typed as
         // "Claude-Fable-5-1" runs as claude-fable-5-1).
+        // 0.10.0: the Enable click can commit by itself (no questionnaire).
+        msg += ` ${K.ENABLE_COMMITS_NOTE}`;
         const latest = K.latestModelSlugs(currentModels).ticked;
         const lower = models.map((s) => s.toLowerCase());
         const has = (slug) => lower.includes(String(slug).toLowerCase());

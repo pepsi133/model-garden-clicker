@@ -185,7 +185,7 @@
   function planFor(page, live, stepByStep) {
     const ask = stepByStep ? "wait for your Continue, " : "";
     switch (page) {
-      case PAGE.MODEL: return "click Enable, then the questionnaire";
+      case PAGE.MODEL: return live ? `${ask}click Enable (guarded: may enable the model at once), then the questionnaire or the enabled state` : "stop before Enable (dry run)";
       case PAGE.QUESTIONNAIRE: return `fill the form, ${ask}click Next, then the Agreements page`;
       case PAGE.AGREEMENTS: return live ? `tick the terms checkbox, ${ask}click Agree, wait for the success dialog` : `tick the terms checkbox, then ${stepByStep ? "wait for your Next job or Stop" : "stop"} (dry run)`;
       default: return "wait for a known console page";
@@ -253,13 +253,16 @@
       return;
     }
 
-    // A possible purchase on record: the extension's Agree click, or a
-    // purchase the console reported. Such a job never ends failed (the
+    // A possible purchase on record: the extension's Agree click, a
+    // purchase the console reported, or an Enable click that enabled the
+    // model or may have (enableCommitted). Such a job never ends failed (the
     // purchase may have gone through): on the Agreements page its handler
-    // returns unverified at once (its re-entry check reads both flags);
+    // returns unverified at once (its re-entry check reads the flags); on
+    // the model page with only the Enable flag on record the model
+    // handler judges the page without clicking (its re-entry rule);
     // anywhere else the loop reports it unverified (below).
-    const onRecord = job.agreeClicked === true || job.purchaseObserved === true;
-    const onRecordWords = (j) => (j && j.agreeClicked === true ? "Agree was clicked" : "the console reported a purchase");
+    const onRecord = K.purchaseOnRecord(job);
+    const onRecordWords = K.onRecordWords;
 
     // An extra consent control or a permission error on whatever the tab
     // shows ends the job at once, before anything is clicked (the "Enable
@@ -311,7 +314,8 @@
     // Agree on record and the tab is not on the Agreements page (a page the
     // flow would act on again, a blocker, another route): unverified, and
     // no handler runs.
-    if (onRecord && page !== PAGE.AGREEMENTS) {
+    const enableOnly = job.agreeClicked !== true && job.purchaseObserved !== true;
+    if (onRecord && page !== PAGE.AGREEMENTS && !(page === PAGE.MODEL && enableOnly)) {
       await report(runId, jobIndex, STATUS.UNVERIFIED, `${onRecordWords(job)} but the tab now shows ${page === PAGE.UNKNOWN ? location.pathname : `the ${page} page`}; no confirmation observed; check manually`);
       return;
     }
@@ -374,7 +378,7 @@
         // the job is unverified, never failed.
         const fresh = await readState();
         const rec = fresh.queue && fresh.queue[jobIndex];
-        if (rec && (rec.agreeClicked === true || rec.purchaseObserved === true)) {
+        if (K.mayHavePurchased(rec, fresh.current)) {
           await report(runId, jobIndex, STATUS.UNVERIFIED, `${onRecordWords(rec)} but ${err.message}; no confirmation observed; check manually`);
         } else {
           await report(runId, jobIndex, STATUS.FAILED, err.message);

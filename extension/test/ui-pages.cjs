@@ -247,7 +247,7 @@ function setSelect(p, name, value) {
     const form = p.document.getElementById("form");
     const ta = form.elements.timing_json;
     ok(JSON.stringify(JSON.parse(ta.value)) === JSON.stringify(K.TIMING_DEFAULTS), "textarea prefilled with the defaults from constants.js", ta.value);
-    ok(/model_ready_ms, api_dialog_close_ms, form_ready_ms, form_valid_ms, next_button_ms, nav_ms, agreements_ready_ms, confirm_ms, agree_grace_ms, poll_ms, settle_ms, watchdog_min/.test(p.document.getElementById("timing-keys").textContent), "the key list is shown (agree_grace_ms included, T1)");
+    ok(/model_ready_ms, api_dialog_close_ms, form_ready_ms, form_valid_ms, next_button_ms, nav_ms, agreements_ready_ms, confirm_ms, agree_grace_ms, enable_confirm_ms, poll_ms, settle_ms, watchdog_min/.test(p.document.getElementById("timing-keys").textContent), "the key list is shown (agree_grace_ms included, T1)");
     ok(K.TIMING_DEFAULTS.settle_ms === 0 && K.TIMING_DEFAULTS.poll_ms === 250 && K.TIMING_DEFAULTS.confirm_ms === 60000 && K.TIMING_DEFAULTS.agree_grace_ms === 15000 && K.TIMING_DEFAULTS.watchdog_min === 10, "defaults: settle 0, poll 250 ms, confirm 60 s, agree grace 15 s, watchdog 10 min", JSON.stringify(K.TIMING_DEFAULTS));
     ok(JSON.stringify(K.TIMING_BOUNDS.agree_grace_ms) === "[1000,600000]" && K.validateTiming({ agree_grace_ms: 500 }).errors.some((e) => /agree_grace_ms must be between 1000 and 600000/.test(e)) && K.validateTiming({ agree_grace_ms: 20000 }).ok, "agree_grace_ms is bounded 1000-600000 and validated like the other keys (T1)");
     const advError = p.document.getElementById("timing-error");
@@ -279,7 +279,7 @@ function setSelect(p, name, value) {
     setText(p, "timing_json", JSON.stringify({ watchdog_min: 7, form_ready_ms: 100000 }));
     r = await submit(p);
     ok(r.error && /questionnaire phase/.test(r.timing), "the questionnaire budget still counts", r.timing);
-    ok(JSON.stringify(K.phaseBudgetsMs(K.TIMING_DEFAULTS)) === JSON.stringify({ model: 375000, questionnaire: 264000, agreements: 195000 }) && K.validateTiming({ watchdog_min: 9 }).ok && !K.validateTiming({ watchdog_min: 8 }).ok, "default budgets: model 375 s, questionnaire 264 s, agreements 195 s; plus the 120 s dialog wait the watchdog must exceed 8.25 min", JSON.stringify(K.phaseBudgetsMs(K.TIMING_DEFAULTS)));
+    ok(JSON.stringify(K.phaseBudgetsMs(K.TIMING_DEFAULTS)) === JSON.stringify({ model: 375000, model_enable: 100000, questionnaire: 264000, agreements: 195000 }) && K.validateTiming({ watchdog_min: 9 }).ok && !K.validateTiming({ watchdog_min: 8 }).ok, "default budgets: model 375 s, model_enable 100 s (0.10.0), questionnaire 264 s, agreements 195 s; plus the 120 s dialog wait the watchdog must exceed 8.25 min", JSON.stringify(K.phaseBudgetsMs(K.TIMING_DEFAULTS)));
     setText(p, "timing_json", JSON.stringify({ confirm_ms: 30000, settle_ms: 2000 }));
     r = await submit(p);
     ok(!r.error && r.timing === "" && store.timing && store.timing.confirm_ms === 30000 && store.timing.settle_ms === 2000 && store.timing.poll_ms === 250 && Object.keys(store.timing).length === Object.keys(K.TIMING_KEYS).length, "valid partial JSON saves the full object with defaults filled in and clears the Advanced error", JSON.stringify(store.timing));
@@ -704,6 +704,7 @@ function setSelect(p, name, value) {
     ok(confirms.length === 1 && /for up to 5 of 5 project\/model pair\(s\)/.test(confirms[0]), "a full run asks once with the pair count", confirms[0]);
     ok(/ The selection includes 2 model\(s\) that are not the newest of their line\./.test(confirms[0]), "the confirm says the selection includes 2 models that are not the newest of their line (a strict superset of the latest set)", confirms[0]);
     ok(/ Claude Fable 5\.1 needs a manual step on its model page and will fail, not enable\./.test(confirms[0]) && / not enable\. Continue\?$/.test(confirms[0]), "it names Claude Fable 5.1 as a job that fails, right before Continue?", confirms[0]);
+    ok(/ in earlier runs\. In some projects the Enable click enables the model at once\. /.test(confirms[0]), "(0.10.0) the full-run Start confirmation says that the Enable click can enable the model at once", confirms[0]);
     ok(!(store.__messages || []).some((m) => m.type === p.K.MSG.START), "cancelled: no START sent");
     // Exactly the latest set: neither sentence.
     const clickLink = (id) => d.getElementById(id).dispatchEvent(new p.win.MouseEvent("click", { bubbles: true, cancelable: true }));
@@ -947,11 +948,11 @@ function setSelect(p, name, value) {
     const popupCssText = fs.readFileSync(path.join(E.EXT, "popup/popup.css"), "utf8");
     ok(/header \.step-toggle \.icon\s*\{[^}]*color:\s*var\(--mgc-accent-dark\)/.test(popupCssText) && warningSvg.classList.contains("icon") && doc.getElementById("icon-snail").classList.contains("icon"),
       "both icons take the same colour (currentColor from the .icon rule: the dark accent), as the dog did");
-    ok(/^fast mode: step-by-step confirmation is off/.test(stepBtn.title) && !/kubardy/.test(stepBtn.title) && /runs each job through without pausing: no Continue before Next, and in a full run no Continue before Agree/.test(stepBtn.title) && /Click for slow mode/.test(stepBtn.title), "its title explains that fast mode runs without pauses, and the switch (no \"kubardy\" text)", stepBtn.title);
+    ok(/^fast mode: step-by-step confirmation is off/.test(stepBtn.title) && !/kubardy/.test(stepBtn.title) && /runs each job through without pausing: no Continue before Next, and in a full run no Continue before Enable or Agree/.test(stepBtn.title) && /Click for slow mode/.test(stepBtn.title), "its title explains that fast mode runs without pauses, and the switch (no \"kubardy\" text)", stepBtn.title);
     ok(!doc.querySelector('header img[src*="icon-master"]') && doc.querySelectorAll("header svg").length === 2 && !/<img[^>]*icon-(snail|warning|dog)/.test(fs.readFileSync(path.join(E.EXT, "popup/popup.html"), "utf8")), "both icons are inline SVG, no external assets");
 
     mode.click(); await tick();
-    ok(confirms.length === 1 && /Switch to FULL RUN\?/.test(confirms[0]) && /clicks Agree and makes Marketplace purchases that bill the project/.test(confirms[0]), "clicking the banner in DRY RUN asks for a confirmation that names the purchases", confirms[0]);
+    ok(confirms.length === 1 && /Switch to FULL RUN\?/.test(confirms[0]) && /clicks Enable and Agree and makes Marketplace purchases that bill the project\. In some projects the Enable click enables the model at once\./.test(confirms[0]), "clicking the banner in DRY RUN asks for a confirmation that names the purchases and the Enable note (0.10.0)", confirms[0]);
     ok(store.settings.live_mode === true && mode.textContent === "MODE: FULL RUN" && mode.className === "mode live" && mode.getAttribute("aria-pressed") === "true" && /Click to switch to DRY RUN/.test(mode.title), "confirmed: live_mode written true, banner MODE: FULL RUN in red, aria-pressed true", `${store.settings.live_mode} ${mode.textContent}`);
     ok(store.settings.business_name === "b" && store.settings.use_cases === "x", "the other settings survived the write (merged, not replaced)");
     mode.click(); await tick();

@@ -129,9 +129,28 @@ async function timingUnsafe() {
   const o = await get(KEYS.TIMING);
   return o[KEYS.TIMING] && typeof o[KEYS.TIMING] === "object" ? K.timingFrom(o[KEYS.TIMING]) : null;
 }
+/**
+ * The watchdog in minutes: the stored (or default) watchdog_min, raised at
+ * runtime when it does not exceed the longest phase budget plus the
+ * "Enable APIs" dialog wait and one minute (a value stored by an older
+ * version, before a phase it did not know). The raise is logged once per
+ * run instead of refusing the start.
+ */
+let watchdogRaisedFor = null; // run id whose watchdog raise was logged
 async function watchdogMinutesUnsafe() {
-  const t = await timingUnsafe();
-  return t ? t.watchdog_min : K.WATCHDOG_MINUTES;
+  const t = (await timingUnsafe()) || K.timingFrom(null);
+  const stored = t.watchdog_min;
+  const budgets = K.phaseBudgetsMs(t);
+  const longestMs = Math.max(...Object.values(budgets)) + t.api_dialog_close_ms;
+  const floor = Math.ceil(longestMs / 60000) + 1;
+  if (stored * 60000 > longestMs) return stored;
+  const run = (await get(KEYS.RUN))[KEYS.RUN];
+  const runId = run && typeof run.runId === "string" ? run.runId : null;
+  if (runId && watchdogRaisedFor !== runId) {
+    watchdogRaisedFor = runId;
+    await appendLogUnsafe("warn", `the stored watchdog (${stored} min) does not exceed the longest phase budget (${Math.ceil(longestMs / 60000)} min); this run uses ${floor} min`);
+  }
+  return floor;
 }
 async function settleMsUnsafe() {
   const t = await timingUnsafe();
@@ -237,7 +256,7 @@ async function priorPairsUnsafe({ live, prevQueue, prevRun }) {
       // Never re-buy: done, or a possible purchase on record whatever the
       // status (agreeClicked, purchaseObserved, or the 0.7.0 wording of an
       // observed purchase), except the console's refusal.
-      const refused = message.startsWith(REFUSED_PREFIX);
+      const refused = isRefusalMessage(message);
       const legacyPurchase = message.startsWith(LEGACY_PURCHASE_MESSAGE);
       const done = res.status === STATUS.DONE || (!refused && (purchaseOnRecord(res) || legacyPurchase)) || leftOutDone;
       if (done && !doneBy.has(key)) {
@@ -322,16 +341,30 @@ async function applyCrossRunGuardUnsafe(queue, { includeDone, live, prevQueue, p
  * (purchaseObserved). Such a job never ends failed or stopped (it ends
  * unverified, check by hand), and the cross-run guard counts the pair as
  * done whatever the status, except the console's own refusal ("Agree
- * refused by the console": nothing was bought).
+ * refused by the console" or "Enable refused by the console": nothing was
+ * bought). An Enable click that enabled the model or may have
+ * (enableCommitted) counts the same way (common/constants.js,
+ * purchaseOnRecord); an Enable click whose outcome is still pending (phase
+ * model_enable) is committed on the record when the job ends any other
+ * way than with its own result (K.enablePending).
  */
 const REFUSED_PREFIX = "Agree refused by the console";
+const ENABLE_REFUSED_PREFIX = "Enable refused by the console";
 const LEGACY_PURCHASE_MESSAGE = "unverified: the console reported a purchase while waiting for confirmation";
-function purchaseOnRecord(job) {
-  return !!job && (job.agreeClicked === true || job.purchaseObserved === true);
+const purchaseOnRecord = K.purchaseOnRecord;
+const onRecordWords = K.onRecordWords;
+/** True for a result message that is the console's refusal of Agree or of Enable. */
+function isRefusalMessage(text) {
+  const t = String(text || "");
+  return t.startsWith(REFUSED_PREFIX) || t.startsWith(ENABLE_REFUSED_PREFIX);
 }
-/** "Agree was clicked" or "the console reported a purchase", for the messages of such a job. */
-function onRecordWords(job) {
-  return job && job.agreeClicked === true ? "Agree was clicked" : "the console reported a purchase";
+/**
+ * `job` ending without its own result while its Enable outcome is pending:
+ * the same job with enableCommitted recorded (the click may have enabled
+ * the model), else the job unchanged.
+ */
+function commitPendingEnable(job, current) {
+  return K.enablePending(job, current) ? Object.assign({}, job, { enableCommitted: true }) : job;
 }
 
 /**
@@ -546,14 +579,22 @@ async function finishJobUnsafe(jobIndex, status, message, stopAfter) {
   // is unverified (check by hand), never failed; the console's own refusal
   // stays failed (nothing was bought).
   const text = String(message || "");
-  if ((status === STATUS.FAILED || status === STATUS.STOPPED) && purchaseOnRecord(queue[jobIndex]) && !text.startsWith(REFUSED_PREFIX)) {
+  const refused = isRefusalMessage(text);
+  // An Enable click whose outcome is still pending (the job ends in phase
+  // model_enable with any result but the console's refusal): the click may
+  // have enabled the model, so it is committed on the record.
+  if (!refused && status !== STATUS.DONE && K.enablePending(queue[jobIndex], current)) {
+    queue[jobIndex] = commitPendingEnable(queue[jobIndex], current);
+    await rememberPurchasedPairUnsafe(queue[jobIndex], true);
+  }
+  if ((status === STATUS.FAILED || status === STATUS.STOPPED) && purchaseOnRecord(queue[jobIndex]) && !refused) {
     message = `${onRecordWords(queue[jobIndex])} but the job then ended ${status}: ${text}; check manually`;
     status = STATUS.UNVERIFIED;
   }
   queue[jobIndex] = Object.assign({}, queue[jobIndex], { status, message: String(message || ""), finishedAt: Date.now(), phase: PHASE.FINISHED });
   // The console's refusal: nothing was bought, so the pair leaves the
   // purchased-pairs memory as it is not counted in the run records either.
-  if (text.startsWith(REFUSED_PREFIX) && queue[jobIndex].purchaseObserved !== true) await rememberPurchasedPairUnsafe(queue[jobIndex], false);
+  if (refused && queue[jobIndex].purchaseObserved !== true) await rememberPurchasedPairUnsafe(queue[jobIndex], false);
   const updates = { [KEYS.QUEUE]: queue, [KEYS.CURRENT]: Object.assign({}, current, { phase: PHASE.FINISHED, updatedAt: Date.now() }) };
   if (stopAfter === true) updates[KEYS.STOP_REQUESTED] = true;
   await set(updates);
@@ -644,10 +685,15 @@ async function updateJobUnsafe(jobIndex, fields) {
   for (const [k, v] of Object.entries(fields || {})) if (JOB_UPDATE_FIELDS.has(k)) allowed[k] = v;
   queue[jobIndex] = Object.assign({}, queue[jobIndex], allowed);
   await set({ [KEYS.QUEUE]: queue });
+  // An undo (agreeClicked or enableClicked false) takes the pair out only
+  // when no other possible purchase is on record.
   if (purchaseOnRecord(queue[jobIndex])) await rememberPurchasedPairUnsafe(queue[jobIndex], true);
-  else if (allowed.agreeClicked === false) await rememberPurchasedPairUnsafe(queue[jobIndex], false);
+  else if (allowed.agreeClicked === false || allowed.enableClicked === false) await rememberPurchasedPairUnsafe(queue[jobIndex], false);
   if (allowed.agreeClickedByUser === true) await appendLogUnsafe("info", `job ${jobIndex}: you clicked the console's Agree yourself; recorded`);
   else if (allowed.agreeClicked === true) await appendLogUnsafe("info", `job ${jobIndex}: Agree click recorded`);
+  if (allowed.enableClickedByUser === true) await appendLogUnsafe("info", `job ${jobIndex}: you clicked the console's Enable yourself; recorded`);
+  else if (allowed.enableClicked === true) await appendLogUnsafe("info", `job ${jobIndex}: Enable click recorded`);
+  if (allowed.enableCommitted === true) await appendLogUnsafe("info", `job ${jobIndex}: the Enable click enabled the model or may have; recorded (the pair is not queued again)`);
   return { ok: true };
 }
 
@@ -666,8 +712,9 @@ async function stopRunUnsafe(reason) {
   const current = o[KEYS.CURRENT];
   const queue = o[KEYS.QUEUE] || [];
   if (current && queue[current.jobIndex] && queue[current.jobIndex].status === STATUS.RUNNING) {
-    const job = queue[current.jobIndex];
+    const job = commitPendingEnable(queue[current.jobIndex], current);
     const clicked = purchaseOnRecord(job);
+    if (clicked) await rememberPurchasedPairUnsafe(job, true);
     const clause = /^stopped/.test(reason) ? `the run was ${reason}` : `the ${reason}`;
     queue[current.jobIndex] = Object.assign({}, job, {
       status: clicked ? STATUS.UNVERIFIED : STATUS.STOPPED,
@@ -752,9 +799,10 @@ async function recoverUnsafe() {
   }
   const reason = "extension was disabled or reloaded during the run";
   const queue = o[KEYS.QUEUE] || [];
-  const job = queue[current.jobIndex];
+  const job = commitPendingEnable(queue[current.jobIndex], current);
   if (job && job.status === STATUS.RUNNING) {
     const clicked = purchaseOnRecord(job);
+    if (clicked) await rememberPurchasedPairUnsafe(job, true);
     queue[current.jobIndex] = Object.assign({}, job, {
       status: clicked ? STATUS.UNVERIFIED : STATUS.STOPPED,
       message: clicked ? `${onRecordWords(job)} but the ${reason}; no confirmation observed; check manually` : reason,
@@ -932,7 +980,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     if (current.phase === PHASE.AWAITING_CONFIRMATION) return;
     const job = (o[KEYS.QUEUE] || [])[current.jobIndex] || {};
     const why = `no result within ${await watchdogMinutesUnsafe()} minutes in phase ${current.phase}`;
-    if (purchaseOnRecord(job)) {
+    if (K.mayHavePurchased(job, current)) {
       await finishJobUnsafe(current.jobIndex, STATUS.UNVERIFIED, `${onRecordWords(job)} but ${why}; check manually`);
     } else {
       await finishJobUnsafe(current.jobIndex, STATUS.FAILED, `timeout: ${why}`);

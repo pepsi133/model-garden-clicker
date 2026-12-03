@@ -2,8 +2,8 @@
  * 1.1.0 backward compatibility (docs/scoping/05-enable-without-form.md,
  * "Backward compatibility" and "Test plan, layer 6"). The owner moves from
  * 1.0.0 (or 0.9.0) by a store update or by a ZIP install plus a settings import, and
- * may go back. The 1.0.0 code is a committed snapshot under
- * fixtures/v1.0.0/ (constants.js and runlog.js at tag v1.0.0), so the
+ * may go back. The 1.0.0 and 0.9.0 code are committed snapshots under
+ * fixtures/v1.0.0/ and fixtures/v0.9.0/ (constants.js and runlog.js at tag v1.0.0), so the
  * test also runs in a shallow clone. Checks:
  *   - fixtures/settings-0.9.0.json (built by the 0.9.0 buildConfig) imports
  *     into 1.1.0 with no error and no notice; the missing
@@ -87,6 +87,26 @@ const OLD_K = load([path.join(OLD, "constants.js")]).MGC;
     ok(downgraded.join() === "new-run,old-run", "after a downgrade, 1.0.0 lists both runs (same statuses, additive fields)", downgraded.join());
     const statuses = Object.values(NEW_K.STATUS).sort().join();
     ok(statuses === Object.values(OLD_K.STATUS).sort().join(), "no new job status (D2): the 1.0.0 Runs page and popup render every 1.1.0 result", statuses);
+  }
+
+  console.log("--- 0.9.0 (the version before 1.0.0)");
+  {
+    const K09 = load([path.join(FIX, "v0.9.0", "constants.js")]).MGC;
+    const stored = { settings: Object.assign({}, NEW_K.DEFAULT_SETTINGS, { business_name: "x" }), popup_state: { projects: "proj-one", models: ["claude-haiku-4-5"], extra: "" }, timing: { enable_confirm_ms: 120000 } };
+    const back = K09.parseConfig(JSON.parse(JSON.stringify(NEW_K.buildConfig(stored))));
+    ok(back.ok === true && back.notices.slice().sort().join("|") === ["settings.api_enable_policy is not a known key", "settings.api_enable_overrides is not a known key", "timing.enable_confirm_ms is not a known key"].sort().join("|"), "a 1.1.0 export reads in 0.9.0: ok, three notices (CHANGELOG 1.1.0 Compatibility)", JSON.stringify(back.notices));
+    fakeIDB.reset();
+    const rl09 = load([path.join(FIX, "v0.9.0", "constants.js"), path.join(FIX, "v0.9.0", "runlog.js")]).MGC_RUNLOG;
+    const rlNew = load([path.join(E.EXT, "common/constants.js"), path.join(E.EXT, "common/runlog.js")]).MGC_RUNLOG;
+    ok(rl09.DB_VERSION === rlNew.DB_VERSION && rl09.DB_NAME === rlNew.DB_NAME, "the 0.9.0 run-log schema is the same database and version");
+    await rl09.create({ runId: "r09", startedAt: Date.UTC(2026, 9, 13), live: true }, [], false);
+    await rl09.update("r09", { finishedAt: Date.UTC(2026, 9, 13) + 1, reason: "all jobs processed", results: [{ projectId: "p", modelSlug: "claude-haiku-4-5", status: "done", agreeClicked: true, message: "enabled" }] });
+    const listed = await rlNew.list();
+    ok(listed.length === 1 && listed[0].runId === "r09" && listed[0].results[0].agreeClicked === true, "a 0.9.0 run opens and lists in 1.1.0", JSON.stringify(listed));
+    await rlNew.create({ runId: "r11", startedAt: Date.UTC(2026, 11, 3), live: true }, [], false);
+    await rlNew.update("r11", { finishedAt: Date.UTC(2026, 11, 3) + 1, reason: "all jobs processed", results: [{ projectId: "q", modelSlug: "claude-haiku-4-5", status: "done", enableClicked: true, enableCommitted: true, message: "enabled" }] });
+    ok((await rl09.list()).map((x) => x.runId).sort().join() === "r09,r11", "after a downgrade, 0.9.0 lists both runs");
+    ok(Object.values(K09.PHASE).every((p) => Object.values(NEW_K.PHASE).includes(p)) && Object.values(K09.CONFIRM_STEP).every((p) => Object.values(NEW_K.CONFIRM_STEP).includes(p)) && K09.JOB_UPDATE_FIELDS.every((x) => NEW_K.JOB_UPDATE_FIELDS.includes(x)) && Object.values(K09.STATUS).every((x) => Object.values(NEW_K.STATUS).includes(x)), "every 0.9.0 phase, step, job field and status is still known");
   }
 
   console.log("--- a 1.0.0 job record");

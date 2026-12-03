@@ -86,6 +86,17 @@ API creates a split, record that in the CHANGELOG entry and stop there.
 - `extension/test/e2e-mock.mjs`: one run started from the popup tab opens
   a second window (Playwright sees a new page in a new window).
 
+## Carried over from the 1.1.0 test audit
+
+- `extension/test/worker-harness.mjs` test 33: add two Skip cases. A
+  skipped-by-you result with `enableCommitted` on record must end
+  `unverified`. A skipped-by-you result after an Enable refusal ("Enable
+  refused by the console") must stay `skipped-by-you`. The code already
+  does both (`service-worker.js`, `finishJobUnsafe`); only the tests are
+  missing.
+- A nested confirmation wait (awaiting enable, then the "ask" API panel)
+  must keep `current.resumePhase`. Add a worker-harness case.
+
 ## Release
 
 Version 1.2.0. CHANGELOG entry, store release notes, and a short line in

@@ -325,6 +325,15 @@ function armEnable(env) {
       "(T4) check only, the \"Enable APIs\" dialog: not-enabled naming the dialog, no button pressed (the dialog's Enable included)", err ? err.message : `${JSON.stringify(result)} pressed=${pressed.join(",")}`);
     ok(ms1 < 1000 && !!env.S.dialogs.findApiEnableDialog(), `(T4) no clearBlockingDialog wait (${ms1} ms, close budget 5 s); the dialog is still there`, ms1);
     env.win.close();
+    // (T4 dry run) a plain dry run under the default "enable" policy: the dialog's Enable is clicked, the model's Enable never; the job ends dry-run.
+    env = setup(ENABLED_BTN.replace("</body>", DIALOG + "</body>"));
+    const dryOrder = [];
+    env.S.model.enableButton().addEventListener("click", () => dryOrder.push("model Enable"));
+    for (const b of env.D.qa("mat-dialog-container button")) b.addEventListener("click", () => { dryOrder.push("dialog " + env.D.text(b)); env.D.q(".cdk-overlay-container").remove(); });
+    err = null; result = null;
+    try { result = await env.A.handleModelPage(ctxFor(env)); } catch (e) { err = e; }
+    ok(!err && dryOrder.join(", ") === "dialog Enable" && result && result.status === "dry-run", "(T4 dry run) the \"Enable APIs\" dialog's Enable is clicked under the enable policy, the model's Enable never; dry-run", err ? err.message : `${dryOrder.join(", ")} ${JSON.stringify(result)}`);
+    env.win.close();
     // (T4 control) the same page without checkOnly: the dialog's Enable is clicked, then the model Enable.
     env = setup(ENABLED_BTN.replace("</body>", DIALOG + "</body>"));
     const order = [];

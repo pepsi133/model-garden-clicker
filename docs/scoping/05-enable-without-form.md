@@ -1,7 +1,7 @@
-# Scoping 04: models that are enabled by the Enable click alone (no questionnaire)
+# Scoping 05 (drafted as 04): models that are enabled by the Enable click alone (no questionnaire)
 
 Date: 2026-11-30. Base: `main` at 9843257 (0.9.0). Branch: `claude/happy-fermi-3t3r9l`.
-Status: **built as 0.10.0** on branch `claude/ecstatic-turing-ncxwf2` (2026-12-01), with **D1 = option 1** (the owner's answer). Not released: the tag and the store upload are the owner's steps. See "Build notes" at the end for where the build differs from this plan. Reviewed once by a separate agent before the build (its findings are folded in; the list is in "Review findings and where they are handled").
+Status: **shipped in 1.1.0** (built as 0.10.0, merged onto the 1.0.0 line 2026-12-03). Earlier status: **built as 0.10.0** on branch `claude/ecstatic-turing-ncxwf2` (2026-12-01), with **D1 = option 1** (the owner's answer). Not released: the tag and the store upload are the owner's steps. See "Build notes" at the end for where the build differs from this plan. Reviewed once by a separate agent before the build (its findings are folded in; the list is in "Review findings and where they are handled").
 
 ## Handoff: read this first (for the session that builds it)
 

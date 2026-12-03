@@ -93,7 +93,7 @@ clicks the dialog, whatever the policy.
 The options page has one mode control, a checkbox labelled **DRY RUN**
 that is ticked by default. While it is ticked the extension opens each
 model page and stops before Enable: in some projects the Enable click alone
-enables the model (1.1.0, `docs/scoping/04-enable-without-form.md`), so a
+enables the model (1.1.0, `docs/scoping/05-enable-without-form.md`), so a
 dry run never clicks Enable or Agree and never approves or enables a model.
 Unticked means a **full run**: the extension clicks Enable and Agree, which
 makes purchases that bill the project. The popup's header shows the mode as
@@ -115,7 +115,7 @@ The two settings can also be switched from the popup's header:
   (or **kubardy mode** with the **inside joke** box ticked, the last box
   on the options page; it changes the text only) with a warning-sign icon (a triangle with an exclamation mark, in the
   same colour) while it is off: each job runs through without pausing, no
-  Continue before Next and, in a full run, none before Agree. The switch's
+  Continue before Enable, Next or Agree in a full run. The switch's
   tooltip says so. Clicking it switches the setting, the icon and the label.
 
 Both switches write the same settings the options page writes, through the

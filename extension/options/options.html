@@ -19,9 +19,9 @@
       <li><strong>Save the values once.</strong> Fill the Questionnaire below and click Save. The values stay in this browser's local extension storage.</li>
       <li><strong>Pick projects and models.</strong> Click the toolbar icon, paste project IDs one per line, tick the models. Each pair is one job.</li>
       <li><strong>Start.</strong> One console tab opens and the jobs run in order. Leave that tab alone while a run is active.</li>
-      <li><strong>DRY RUN</strong> (ticked, the default): opens each model page and stops before Enable. In some projects the Enable click enables the model at once, with no questionnaire, so a dry run never clicks Enable or Agree, and nothing is purchased or enabled. Result <code>dry-run</code> (or <code>skipped</code> when the model is already enabled).</li>
+      <li><strong>DRY RUN</strong> (ticked, the default): opens each model page and stops before Enable. In some projects the Enable click enables the model at once, with no questionnaire, so a dry run never clicks Enable or Agree, and no model is purchased or enabled (the "Enable APIs" dialog still follows the API-enablement policy). Result <code>dry-run</code> (or <code>skipped</code> when the model is already enabled).</li>
       <li><strong>Full run</strong> (DRY RUN unticked): Start asks once more. Enable is clicked once per job, through its own guard. In some projects that click enables the model at once: the job ends <code>done</code> when the model page shows the enabled state. Otherwise the questionnaire opens and Agree is clicked once per job, only on the Agreements page of the job's own project, product and exact model version. That is a Marketplace purchase billed to the project. Result <code>done</code> when the console reports "Successfully purchased".</li>
-      <li><strong>Step-by-step confirmation</strong> (either mode): a panel in the console tab waits for your Continue or Stop before Enable, before Next and before Agree in a full run. The popup header shows it as slow mode (snail icon) or <span class="step-off-name">fast mode</span> (warning-sign icon).</li>
+      <li><strong>Step-by-step confirmation</strong> (full run): a panel in the console tab waits for your Continue, Skip or Stop before Enable, before Next and before Agree. A dry run stops before Enable and shows no panel. The popup header shows it as slow mode (snail icon) or <span class="step-off-name">fast mode</span> (warning-sign icon).</li>
       <li><strong>The badge</strong>, bottom-right in the console tab, updated every second:
         <pre class="badge-sketch">MG Clicker [DRY RUN] job 2/4 · my-project · claude-haiku-4-5 · 00:37
 step: waiting for Enable button · 12 s / 60 s
@@ -68,11 +68,11 @@ then: stop before Enable (dry run) · next job: my-project · claude-sonnet-4-6<
     <fieldset class="mode-box">
       <legend>Mode</legend>
       <label class="check"><input type="checkbox" name="dry_run" checked> <strong>DRY RUN</strong></label>
-      <p class="explain">While this box is ticked the extension fills the forms but never approves or enables anything, and stops on the Agreements page. Unticked means a full run: the extension clicks Agree, which makes purchases that bill the project.</p>
+      <p class="explain">While this box is ticked the extension opens each model page and stops before Enable: no model is approved, purchased or enabled (the "Enable APIs" dialog still follows the API-enablement policy). Unticked means a full run: the extension clicks Enable (in some projects that alone enables the model) and Agree, which makes purchases that bill the project.</p>
       <div id="full-run-warning" class="warning" hidden>Full run: every queued project and model will be purchased and billed. The popup asks once more before a full run starts.</div>
 
       <label class="check"><input type="checkbox" name="step_by_step"> <strong>Step-by-step confirmation</strong></label>
-      <p class="explain">The extension fills each page and then waits for you: a panel in the page offers Continue, Skip and Stop before Next and before Agree (Skip ends the job without clicking and the run moves on) (in a dry run, Next job and Stop once the checkbox is ticked). If you click the console's own button yourself, the extension notices and continues. The popup's header shows this as "slow mode" (on) or "<span class="step-off-name">fast mode</span>" (off) and can toggle it too.</p>
+      <p class="explain">The extension fills each page and then waits for you: in a full run, a panel in the page offers Continue, Skip and Stop before Enable, before Next and before Agree (Skip ends the job without clicking and the run moves on). A dry run stops before Enable and shows no panel. If you click the console's own button yourself, the extension notices and continues. The popup's header shows this as "slow mode" (on) or "<span class="step-off-name">fast mode</span>" (off) and can toggle it too.</p>
     </fieldset>
 
     <fieldset class="api-enable">

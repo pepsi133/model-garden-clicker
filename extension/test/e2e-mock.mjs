@@ -1,5 +1,5 @@
 /*
- * Layer 4 of docs/scoping/04-enable-without-form.md: a mocked end-to-end
+ * Layer 4 of docs/scoping/05-enable-without-form.md: a mocked end-to-end
  * run in Chromium. Playwright loads the unpacked extension. A local HTTPS
  * server (a throwaway self-signed certificate made with openssl) serves
  * the fixture pages, and Chromium maps console.cloud.google.com to it

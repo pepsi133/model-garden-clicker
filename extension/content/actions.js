@@ -57,7 +57,7 @@
   const T = K.TIMEOUTS;
   const A = {};
   const DRY_RUN_MESSAGE = "dry run: stopped on the Agreements page with the checkbox ticked; Agree was not clicked";
-  const SKIP_ENABLE_MESSAGE = "skipped by you before Enable: Enable was not clicked, nothing was enabled or purchased";
+  const SKIP_ENABLE_MESSAGE = "skipped by you before Enable: Enable was not clicked; the model was not enabled or purchased";
   const SKIP_NEXT_MESSAGE = "skipped by you before Next: the model was not enabled (Enable opened the questionnaire); the form was filled and left, Next was not clicked";
   const SKIP_AGREE_MESSAGE = "skipped by you before Agree: the terms checkbox was ticked and left; Agree was not clicked, nothing was purchased";
 
@@ -1463,7 +1463,7 @@
   /**
    * The single place that clicks the model page's Enable button. In some
    * projects that click enables the model at once, with no questionnaire
-   * and no Agreements page (docs/scoping/04-enable-without-form.md), so it
+   * and no Agreements page (docs/scoping/05-enable-without-form.md), so it
    * is guarded like Agree. Every condition is re-read from storage and from
    * the page immediately before the click. Required, in order:
    *   - a run is in progress, not stopping, and it is the run this job belongs to;

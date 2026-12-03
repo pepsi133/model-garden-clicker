@@ -947,11 +947,11 @@ function setSelect(p, name, value) {
     const label = form.elements.dry_run.closest("label");
     ok(label && label.textContent.trim() === "DRY RUN", 'the box is labelled "DRY RUN"', label && label.textContent.trim());
     const explain = label.nextElementSibling;
-    ok(explain && /never approves or enables anything, and stops on the Agreements page\./.test(explain.textContent) && /full run/.test(explain.textContent) && /bill the project/.test(explain.textContent) && explain.textContent.split(/\.\s/).length === 2, "two sentences explain dry run and full run", explain && explain.textContent);
+    ok(explain && /stops before Enable: no model is approved, purchased or enabled/.test(explain.textContent) && /clicks Enable/.test(explain.textContent) && /full run/.test(explain.textContent) && /bill the project/.test(explain.textContent) && explain.textContent.split(/\.\s/).length === 2, "two sentences explain dry run and full run", explain && explain.textContent);
     ok(p.document.getElementById("full-run-warning").hidden === true, "the red full-run note is hidden while the box is ticked");
     ok(form.elements.step_by_step && form.elements.step_by_step.type === "checkbox" && form.elements.step_by_step.checked === false, "the step-by-step box exists and is unticked by default");
     const sbs = form.elements.step_by_step.closest("label").nextElementSibling;
-    ok(/fills each page and then waits for you/.test(sbs.textContent) && /Continue, Skip and Stop before Next and before Agree \(Skip ends the job without clicking and the run moves on\)/.test(sbs.textContent) && /click the console's own button yourself/.test(sbs.textContent), "the step-by-step explanation names the panel, Continue/Stop, Next, Agree and the user's own click", sbs.textContent);
+    ok(/fills each page and then waits for you/.test(sbs.textContent) && /Continue, Skip and Stop before Enable, before Next and before Agree \(Skip ends the job without clicking and the run moves on\)/.test(sbs.textContent) && /A dry run stops before Enable and shows no panel/.test(sbs.textContent) && /click the console's own button yourself/.test(sbs.textContent), "the step-by-step explanation names the panel, Continue/Skip/Stop, Enable, Next, Agree, the dry run and the user's own click", sbs.textContent);
     let r = await submit(p);
     ok(!r.error && store.settings.live_mode === false && store.settings.step_by_step === false && confirms === 0, "Save with the box ticked stores live_mode=false, step_by_step=false, no confirm()", JSON.stringify([store.settings.live_mode, store.settings.step_by_step]));
     form.elements.dry_run.checked = false; form.elements.dry_run.dispatchEvent(new p.win.Event("change", { bubbles: true }));

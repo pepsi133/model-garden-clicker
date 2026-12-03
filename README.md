@@ -153,7 +153,7 @@ Sign in to the Google Cloud console in the same Chrome profile with an account t
 
 ## Safety
 
-- Dry-run mode is the default. In dry-run mode the extension never clicks Enable or Agree.
+- Dry-run mode is the default. In dry-run mode the extension never clicks the model page's Enable or Agree. The "Enable APIs" dialog still follows the API-enablement policy below.
 - A full run (the DRY RUN box unticked, or the popup banner switched to MODE: FULL RUN) clicks Enable and Agree and makes Marketplace purchases that bill the project. In some projects the Enable click enables the model at once. A full run asks for a confirmation when you press Start.
 - Enable and Agree are each clicked through one guarded function and at most once per job; the offline tests check that no other code path reaches either button.
 - The "Enable APIs" dialog's Enable changes a project's service configuration. The options page sets a policy for it, per project if needed: enable (the default), ask (a panel in the console tab asks you each time) or never (for projects whose APIs Terraform or another tool manages: nothing is clicked and the job fails naming the API). Every decision is logged with the project and the API.

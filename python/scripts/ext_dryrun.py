@@ -10,12 +10,13 @@ python/recon/ext-<ts>/.
 
 The extension itself never clicks Agree in a dry run; this script does not
 touch the console pages at all, it only reads extension storage and takes
-screenshots. With --step-by-step the extension's own confirmation panel is
-switched on and this script clicks its buttons (a Selenium click is a
-trusted event): Continue when the job waits before Next, and Next job on
-the dry-run end panel of the Agreements page (where the box is ticked and
-Agree is not clicked). It never clicks Continue before Agree (a dry run
-never asks) and stops the run if that is ever asked.
+screenshots. Since 1.1.0 a dry run stops on the model page before Enable
+(in some projects the Enable click alone enables the model). With
+--step-by-step the extension's confirmation panel is switched on, and the
+script checks that a dry run still shows no panel at all (the panel only
+waits in a full run). If a panel appears anyway, this script clicks
+Continue before Next or Next job (a Selenium click is a trusted event), but
+never Continue before Enable or Agree, and stops the run if asked.
 
 Browser attempts, in order (Google Chrome 137+ ignores --load-extension):
   a  /usr/bin/google-chrome with --load-extension / --disable-extensions-except
@@ -25,8 +26,8 @@ Browser attempts, in order (Google Chrome 137+ ignores --load-extension):
 
 Expectations: every job must end as `dry-run` or `skipped`; `--expect
 PROJECT=dry-run` or `--expect PROJECT=skipped` pins the status for a project
-(a project where the model is not enabled ends dry-run with the terms
-checkbox ticked, a project where it is already enabled ends skipped). The
+(a project where the model is not enabled ends dry-run "stopped before
+Enable", a project where it is already enabled ends skipped). The
 run's log must carry no error-level line (the extension logs every caught
 tick, handler and worker error at that level) and the browser console no
 SEVERE entry from the extension's own scripts or pages.
@@ -68,7 +69,7 @@ WINDOW = (1400, 1000)
 POPUP_SHOTS = ((800, 600),)  # viewport sizes for the popup page screenshots (Chrome's maximum popup size)
 
 # Message fragment that must accompany each acceptable status.
-EXPECTED_MESSAGE = {"dry-run": "checkbox ticked", "skipped": "already enabled"}
+EXPECTED_MESSAGE = {"dry-run": "stopped before Enable", "skipped": "already enabled"}
 
 GET_STORAGE_JS = "const cb = arguments[arguments.length - 1]; chrome.storage.local.get(arguments[0], (o) => cb(o));"
 
@@ -469,26 +470,27 @@ def write_evidence(out_dir: Path, st: dict) -> list[str]:
     return lines
 
 
+# Since 1.1.0 a dry run never reaches a confirmation step: none of these
+# lines may appear in a dry run's log, even with step-by-step on.
 STEP_LOG_MARKS = (
-    "confirmation panel shown before Next: Continue / Stop",
-    "Continue clicked (trusted); proceeding with Next",
-    "confirmation panel shown before Next job: Next job / Stop",
-    "Next job clicked (trusted); the job ends dry-run",
+    "confirmation panel shown before",
+    "Continue clicked (trusted)",
+    "Next job clicked (trusted)",
 )
 
 
 def check_step_log(lines: list[str], run_id: str | None) -> bool:
-    """With --step-by-step: the run's log must carry the panel and Continue lines."""
+    """With --step-by-step: a dry run's log must carry no panel line (1.1.0 stops before Enable)."""
     start = next((i for i, l in enumerate(lines) if run_id and f"run {run_id} started" in l), 0)
     run_lines = lines[start:]
     ok = True
     print()
     for mark in STEP_LOG_MARKS:
         hits = [l for l in run_lines if mark in l]
-        print(f"{'PASS' if hits else 'FAIL'} log line {mark!r}: {len(hits)} hit(s)")
+        print(f"{'FAIL' if hits else 'PASS'} no log line {mark!r}: {len(hits)} hit(s)")
         for l in hits:
             print(f"     {l}")
-        ok = ok and bool(hits)
+        ok = ok and not hits
     return ok
 
 
@@ -733,7 +735,7 @@ def main() -> int:
     ap.add_argument("--timeout-min", type=float, default=8.0, help="max minutes to wait for the run (default: %(default)s)")
     ap.add_argument("--out", default=None, help="evidence directory (default: python/recon/ext-<timestamp>/)")
     ap.add_argument("--download-dir", default=None, help="where the Runs page's downloaded log lands (default: <out>/downloads/)")
-    ap.add_argument("--step-by-step", action="store_true", help="tick the extension's step-by-step box; this script clicks Continue before Next and Next job on the dry-run end panel")
+    ap.add_argument("--step-by-step", action="store_true", help="tick the extension's step-by-step box and check that a dry run still shows no confirmation panel (1.1.0)")
     args = ap.parse_args()
 
     cfg = load_config(args.config)

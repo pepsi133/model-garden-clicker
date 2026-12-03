@@ -638,9 +638,14 @@ async function setPhaseUnsafe(jobIndex, phase, awaiting) {
   const waiting = phase === PHASE.AWAITING_CONFIRMATION;
   if (waiting && !Object.values(K.CONFIRM_STEP).includes(awaiting)) return { ok: false, error: "awaiting_confirmation needs a known step" };
   const step = waiting ? awaiting : null;
+  // The working phase a confirmation wait interrupted (kept across nested
+  // waits): K.enablePending reads it, so a Stop at the "ask" API panel that
+  // opened after the Enable click (phase model_enable) still counts the
+  // click as pending.
+  const resumePhase = waiting ? (current.phase === PHASE.AWAITING_CONFIRMATION ? (current.resumePhase || null) : (current.phase || null)) : null;
   const queue = o[KEYS.QUEUE] || [];
   if (queue[jobIndex]) queue[jobIndex] = Object.assign({}, queue[jobIndex], { phase, awaiting: step });
-  await set({ [KEYS.QUEUE]: queue, [KEYS.CURRENT]: Object.assign({}, current, { phase, awaiting: step, updatedAt: Date.now() }) });
+  await set({ [KEYS.QUEUE]: queue, [KEYS.CURRENT]: Object.assign({}, current, { phase, awaiting: step, resumePhase, updatedAt: Date.now() }) });
   if (waiting) {
     await chrome.alarms.clear(K.WATCHDOG_ALARM);
     await appendLogUnsafe("info", `job ${jobIndex}: waiting for your confirmation before ${K.CONFIRM_STEP_LABEL[step] || step} (watchdog paused)`);

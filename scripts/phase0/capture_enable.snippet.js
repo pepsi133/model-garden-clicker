@@ -1,4 +1,4 @@
-// Phase 0 capture (docs/scoping/04-enable-without-form.md). Paste this whole file,
+// Phase 0 capture (docs/scoping/05-enable-without-form.md). Paste this whole file,
 // unchanged, into the DevTools Console of a Model Garden model page in your own Chrome.
 //
 // What it does: it reads the page once a second for 90 s and keeps the samples in

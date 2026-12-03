@@ -225,7 +225,7 @@ commit message, and the new md5 is recorded here in the same commit.
 
 In some projects the model page's Enable click enables the model at once,
 with no questionnaire and no Agreements page (Phase 0 run 1,
-`docs/scoping/04-enable-without-form.md`). So that click has its own guard,
+`docs/scoping/05-enable-without-form.md`). So that click has its own guard,
 `clickEnableGuarded()` in `extension/content/actions.js`. It is the only
 caller of `D.enableClick()`, and `D.click()` refuses any element inside
 `vertex-ai-request-access-button`. A dry run never reaches it. The guard

@@ -493,7 +493,7 @@
       mode.setAttribute("aria-checked", live ? "true" : "false");
       mode.title = live
         ? `Full run: the extension clicks Enable and Agree and makes purchases that bill the project. ${K.ENABLE_COMMITS_NOTE} Click to switch to DRY RUN.${lock}`
-        : `Dry run: opens each model page and stops before Enable; never clicks Enable or Agree. Click to switch to FULL RUN (asks for confirmation).${lock}`;
+        : `Dry run: opens each model page and stops before Enable; never clicks the model's Enable or Agree. Click to switch to FULL RUN (asks for confirmation).${lock}`;
     });
     renderStepToggle(settings.step_by_step === true, running, K.stepOffName(settings));
 

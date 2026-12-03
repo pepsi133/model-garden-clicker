@@ -614,7 +614,7 @@ body > div.cdk-overlay-container > ... >
 Recorded with the read-only DevTools snippet
 `scripts/phase0/capture_enable.snippet.js` (v1) in the owner's Chrome, on
 `claude-haiku-4-5` in one project (redacted). The owner clicked Enable by
-hand. Details: `docs/scoping/04-enable-without-form.md`, "Evidence".
+hand. Details: `docs/scoping/05-enable-without-form.md`, "Evidence".
 
 | t (s from start) | What the page showed |
 |---|---|

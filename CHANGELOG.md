@@ -26,9 +26,14 @@ questionnaire (prepared as 0.10.0, never released).
   the job, the page's project and model, open dialogs and blockers right
   before the click, and records the click on the job first. A model page
   that finds the click on record never clicks again.
-- With step-by-step on, a full run also waits for your Continue before
-  Enable, with Continue, Skip and Stop. A click on the console's own
-  Enable is seen and judged instead.
+- With step-by-step on, a full run also waits before Enable, with
+  Continue, Skip and Stop. A click on the console's own Enable is seen and
+  judged instead. A dry run no longer pauses at all: the 1.0.0 dry-run
+  panels (Continue before Next, Next job on the Agreements page) are not
+  reached, because the dry run ends before Enable.
+- A Stop or a closed tab while the "ask" API-enablement panel waits after
+  the Enable click ends the job `unverified` and remembers the pair, as a
+  Stop during the wait after the click does.
 - The full-run confirmation and the mode banner say that in some projects
   the Enable click enables the model at once.
 - The "already enabled" check accepts the console's new link text "Open in
@@ -51,15 +56,16 @@ questionnaire (prepared as 0.10.0, never released).
   kept in the run records. A Stop, the watchdog or a reload while the job
   waits after its Enable click ends it `unverified`.
 - Tests: `enable-no-form.cjs` (the Enable flow on fixtures from Phase 0
-  run 1), `compat.cjs` (0.9.0 settings, run logs and job records), and
+  run 1), `compat.cjs` (0.9.0 and 1.0.0 settings, 1.0.0 run logs and job records), and
   `e2e-mock.mjs` (the unpacked extension in Chromium against local
   fixture pages, driven from the real popup).
 
 ### Compatibility
 - No new permission, no new job status, settings file still `schema: 1`,
-  run-log database still version 2. A 0.9.0 settings file imports with no
-  notice; a 1.1.0 file imports into 0.9.0 with one notice
-  (`timing.enable_confirm_ms`).
+  run-log database still version 2. 0.9.0 and 1.0.0 settings files import
+  with no notice. A 1.1.0 file imports into 1.0.0 with one notice
+  (`timing.enable_confirm_ms`), and into 0.9.0 with three (also
+  `api_enable_policy` and `api_enable_overrides`).
 - A release ZIP loaded next to, or instead of, the store install has its own
   storage: settings move through Export and Import only; the run logs and
   the purchased-pairs memory do not. Before a full run there, tick only

@@ -177,7 +177,7 @@ re-review cycle. The recommended answer avoids that with a single tick.
 
     Model Garden Clicker acts only on pages of https://console.cloud.google.com, inside a Google Cloud project that the signed-in user owns or administers. It does nothing on any other site.
 
-    No test account is provided: a Google Cloud project with a billing account is needed to reach the Model Garden enablement flow, and a shared account would expose that billing account. Any Google Cloud project you own shows the same pages; no special test page is needed. The default DRY RUN mode makes no purchase and enables nothing: the extension opens the model page and stops before Enable. The questionnaire and the Agreements page are reached only in a full run, because in some projects the Enable click alone enables the model.
+    No test account is provided: a Google Cloud project with a billing account is needed to reach the Model Garden enablement flow, and a shared account would expose that billing account. Any Google Cloud project you own shows the same pages; no special test page is needed. The default DRY RUN mode makes no purchase and enables no model: the extension opens the model page and stops before Enable (the console's "Enable APIs" dialog follows the API-enablement policy in the options page). The questionnaire and the Agreements page are reached only in a full run, because in some projects the Enable click alone enables the model.
 
     Steps:
     1. Install the extension and pin its icon. Sign in to https://console.cloud.google.com in the same Chrome profile with an account that can enable models in your project.

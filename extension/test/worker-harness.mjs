@@ -1184,7 +1184,7 @@ assert(q34["chk-done"].status === "skipped" && q34["chk-done"].leftOut === "done
 r = await msg({ type: K.MSG.STOP }); await settle();
 assert(store.running === false, "34 fixture: the run was stopped");
 fakeIDB.reset(); store.queue = []; store.run = null;
-// 35. (0.10.0) the Enable click that enables a model with no questionnaire (docs/scoping/04-enable-without-form.md, layer 2).
+// 35. (0.10.0) the Enable click that enables a model with no questionnaire (docs/scoping/05-enable-without-form.md, layer 2).
 fakeIDB.reset(); store.queue = []; store.run = null; delete store.purchased_pairs; delete store.timing;
 {
   const startOne = async (project) => { r = await msg(START([project], ["claude-haiku-4-5"], false, true)); await settle(); return runId(); };
@@ -1235,6 +1235,19 @@ fakeIDB.reset(); store.queue = []; store.run = null; delete store.purchased_pair
   r = await msg({ type: K.MSG.STOP }); await settle();
   assert(store.queue[0].status === "unverified" && store.queue[0].enableCommitted === true && /^the Enable click may have enabled the model but the run was stopped by user; no confirmation observed; check manually$/.test(store.queue[0].message) && pairs().includes("en-stop/claude-haiku-4-5"), "35f Stop while the Enable outcome is pending: unverified, enableCommitted, remembered: " + store.queue[0].message);
   await nextStartLeavesOut("en-stop", "35f");
+  // (f2) 1.1.0: a Stop at the "ask" API panel that opened during the wait after the click: still pending, so unverified and remembered
+  await startOne("en-ask");
+  await phase("model_enable"); await upd({ enableClicked: true }); await phase("awaiting_confirmation", "api-enable"); await settle();
+  assert(store.current.resumePhase === "model_enable" && K.enablePending(store.queue[0], store.current) === true, "35f2 the ask panel keeps resumePhase model_enable; the click is still pending: " + JSON.stringify(store.current));
+  r = await msg({ type: K.MSG.STOP }); await settle();
+  assert(store.queue[0].status === "unverified" && store.queue[0].enableCommitted === true && pairs().includes("en-ask/claude-haiku-4-5"), "35f2 Stop at the ask panel after the Enable click: unverified, committed, remembered: " + JSON.stringify(store.queue[0]));
+  await nextStartLeavesOut("en-ask", "35f2");
+  // (f3) control: the ask panel in the questionnaire phase (route reached) does not make the click pending
+  await startOne("en-ask-q");
+  await phase("model_enable"); await upd({ enableClicked: true }); await phase("questionnaire"); await phase("awaiting_confirmation", "api-enable"); await settle();
+  assert(store.current.resumePhase === "questionnaire" && K.enablePending(store.queue[0], store.current) === false, "35f3 control: an ask panel during the questionnaire phase is not a pending Enable");
+  r = await msg({ type: K.MSG.STOP }); await settle();
+  assert(store.queue[0].status === "stopped" && !pairs().includes("en-ask-q/claude-haiku-4-5"), "35f3 control: stopped, not remembered: " + store.queue[0].status);
   // (g) the watchdog during the wait: unverified, never failed
   await startOne("en-dog");
   await phase("model_enable"); await upd({ enableClicked: true }); await settle();

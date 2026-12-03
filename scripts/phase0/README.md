@@ -1,6 +1,6 @@
 # Phase 0 capture: what the model page does after Enable
 
-This folder holds a read-only DevTools snippet for Phase 0 of [`docs/scoping/04-enable-without-form.md`](../../docs/scoping/04-enable-without-form.md). You run it once in your own signed-in Chrome. No Selenium, no driver, no second profile and no install are needed.
+This folder holds a read-only DevTools snippet for Phase 0 of [`docs/scoping/05-enable-without-form.md`](../../docs/scoping/05-enable-without-form.md). You run it once in your own signed-in Chrome. No Selenium, no driver, no second profile and no install are needed.
 
 ## What it does and does not do
 

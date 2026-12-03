@@ -1,5 +1,5 @@
 /*
- * 1.1.0 backward compatibility (docs/scoping/04-enable-without-form.md,
+ * 1.1.0 backward compatibility (docs/scoping/05-enable-without-form.md,
  * "Backward compatibility" and "Test plan, layer 6"). The owner moves from
  * 1.0.0 (or 0.9.0) by a store update or by a ZIP install plus a settings import, and
  * may go back. The 1.0.0 code is a committed snapshot under

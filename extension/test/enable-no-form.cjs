@@ -1,6 +1,6 @@
 /*
  * 0.10.0: models that are enabled by the Enable click alone (no
- * questionnaire). docs/scoping/04-enable-without-form.md, "Test plan,
+ * questionnaire). docs/scoping/05-enable-without-form.md, "Test plan,
  * layer 1". The fixtures are hand-made from Phase 0 run 1's structure, so
  * nothing here skips: a model page with vertex-ai-request-access-button
  * and no call-to-action stack; after the click a script shows the

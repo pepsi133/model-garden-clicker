@@ -8,6 +8,7 @@ A scoping document plans a feature before it is built. When the feature has ship
 | 02 | Run Model Garden Clicker from a GitLab runner under a service account | 2026-10-12 | Open. Kept: [02-gitlab-runner-service-account.md](02-gitlab-runner-service-account.md). |
 | 03 | Open the popup from a link, with the project and the models filled in | 2026-10-13 | Shipped in 0.9.0, limits raised in 1.0.0. Removed. |
 | 04 | A check-only run that records which models are enabled | 2026-10-29 | Shipped in 1.0.0. Removed. |
+| 05 | Models that are enabled by the Enable click alone (no questionnaire), drafted as 04 | 2026-11-30 | Shipped in 1.1.0. Kept until the owner verifies 1.1.0 on the real console: [05-enable-without-form.md](05-enable-without-form.md). |
 
 ## 01 Latest models
 

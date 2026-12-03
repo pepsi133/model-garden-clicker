@@ -37,7 +37,7 @@ browser dry run, bump the version and tag) is `docs/MAINTENANCE.md`.
 
 **Warning (1.1.0): `recon.py` clicks Enable in its step 02.** In some
 projects that click enables the model at once, with no questionnaire
-(`docs/scoping/04-enable-without-form.md`, Phase 0 run 1). The script then
+(`docs/scoping/05-enable-without-form.md`, Phase 0 run 1). The script then
 still prints "THE MODEL HAS NOT BEEN ENABLED", which can be false. Do not run
 `recon.py` or `gallery_recon.py` on a project and model you do not want
 enabled. To record the Enable area without a click, use the read-only

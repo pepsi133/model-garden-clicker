@@ -238,15 +238,18 @@
   /**
    * True while a job's Enable click is on record and its outcome is not
    * known yet: the job is in phase model_enable (the wait after the
-   * click). `current` is the run's current record, or the job's own phase
-   * is used. Once the route reaches the questionnaire the phase changes
+   * click, or the "ask" API panel that interrupted it). `current` is the
+   * run's current record, or the job's own phase is used. Once the route reaches the questionnaire the phase changes
    * and the click no longer counts (the questionnaire flow committed
    * nothing yet).
    */
   MGC.enablePending = function (job, current) {
     if (!job || job.enableClicked !== true || job.enableCommitted === true) return false;
     const phase = current && typeof current.phase === "string" ? current.phase : job.phase;
-    return phase === MGC.PHASE.MODEL_ENABLE;
+    if (phase === MGC.PHASE.MODEL_ENABLE) return true;
+    // The "ask" API panel opened during the wait after the click: the
+    // worker keeps the interrupted phase in current.resumePhase.
+    return !!current && phase === MGC.PHASE.AWAITING_CONFIRMATION && current.awaiting === MGC.CONFIRM_STEP.API_ENABLE && current.resumePhase === MGC.PHASE.MODEL_ENABLE;
   };
   /** purchaseOnRecord, or an Enable click whose outcome is still pending. */
   MGC.mayHavePurchased = function (job, current) {
@@ -557,7 +560,7 @@
     aup_additional_requirements: "no",
     aup_details: "",
     live_mode: false,               // false = dry run (the options page shows it as a ticked "DRY RUN" box)
-    step_by_step: false,            // true = wait for Continue in the page before Next and before Agree
+    step_by_step: false,            // true = wait for Continue in the page before Enable, Next and Agree (full run)
     api_enable_policy: "enable",    // the "Enable APIs" dialog: "enable" | "ask" | "never" (MGC.apiEnablePolicyFor)
     api_enable_overrides: "",       // one line per project: "project-id: enable|ask|never"
     inside_joke: false             // options page "inside joke" box: true shows step-by-step off as "kubardy mode", false as "fast mode" (text only)

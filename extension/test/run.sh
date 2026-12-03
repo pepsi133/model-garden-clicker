@@ -91,7 +91,7 @@ echo "==="
 if [ -n "$reduced" ]; then
   echo "SUITES REDUCED (no recon dumps; dump-based checks skipped):"
   printf '%s' "$reduced"
-  echo "The dump-independent suites (models-json.cjs, deep-link.cjs, progress.cjs, worker-harness.mjs, compat.cjs, enable-no-form.cjs, ui-pages.cjs, e2e-mock.mjs) are never reduced; they ran in full above."
+  echo "The dump-independent suites (models-json.cjs, deep-link.cjs, progress.cjs, worker-harness.mjs, compat.cjs, enable-no-form.cjs, ui-pages.cjs) are never reduced; they ran in full above. e2e-mock.mjs needs Playwright, Chromium and openssl, and skips without them."
 else
   echo "no suites reduced: every check ran (recon dumps present)"
 fi

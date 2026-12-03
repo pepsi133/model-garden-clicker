@@ -195,17 +195,20 @@ Where things live when the change is not a locator:
 | A timing (a page that renders slower) | the defaults in `extension/common/constants.js` and the table in `extension/README.md` |
 
 `run.sh` checks that `unguardedClick()` and `agreeButton()` are consumed
-only inside `clickAgreeGuarded()`. Do not add a second path to the Agree
-button while repairing a selector.
+only inside `clickAgreeGuarded()`, and that `D.enableClick()` is defined
+once and called once, inside `clickEnableGuarded()`. Do not add a second
+path to the Agree button or to the model page's Enable button while
+repairing a selector.
 
 ### The Agree guard
 
 `run.sh` also prints the md5 of the body of `clickAgreeGuarded()` in
 `extension/content/actions.js` (the lines from
-`A.clickAgreeGuarded = async function` to the closing `  };`) on every run,
-and says whether it matches this baseline:
+`A.clickAgreeGuarded = async function` to the closing `  };`) on every run.
+Since 1.1.0 a mismatch fails the run. `run.sh` reads each baseline by its
+own label:
 
-- guard md5 baseline: `cb9355fd64564c8cca121beccd4d42fc` (0.7.0, unchanged in 0.8.0)
+- agree guard md5 baseline: `cb9355fd64564c8cca121beccd4d42fc` (0.7.0, unchanged in 0.8.0, 0.9.0, 1.0.0 and 1.1.0)
 
 To compute it by hand:
 
@@ -218,6 +221,34 @@ statement changed (the dialog-open refusal message is now built by
 `dialogNamed()`), a cosmetic edit. Any edit to the guard is named in its
 commit message, and the new md5 is recorded here in the same commit.
 
+### The Enable guard (1.1.0)
+
+In some projects the model page's Enable click enables the model at once,
+with no questionnaire and no Agreements page (Phase 0 run 1,
+`docs/scoping/05-enable-without-form.md`). So that click has its own guard,
+`clickEnableGuarded()` in `extension/content/actions.js`. It is the only
+caller of `D.enableClick()`, and `D.click()` refuses any element inside
+`vertex-ai-request-access-button`. A dry run never reaches it. The guard
+records `enableClicked` on the job before the click; a model page that finds
+the record never clicks again.
+
+- enable guard md5 baseline: `d8a4af9516b05038ca9db165859853c5` (1.1.0)
+
+To compute it by hand:
+
+```sh
+awk '/A.clickEnableGuarded = async function/,/^  };/' extension/content/actions.js | md5sum
+```
+
+If the console changes what the Enable click does, look at these places:
+
+| What changed | Where |
+|---|---|
+| The success snackbar text ("The model is enabled successfully.") | `S.model.enableSuccessSnackbar()` in `extension/content/selectors.js` |
+| The Studio link text ("Open in studio") or its wrapper | `S.model.isAlreadyEnabled()`; `python/mgclick/flow.py` |
+| A new refusal shape after Enable | `S.agreements.failureDialogs()` (shared with Agree); the job reports `Enable refused by the console:` |
+| The wait after the click is too short | `enable_confirm_ms` in the options page, Advanced (default 90 s) |
+
 ## 5. Run the offline suite against the new dumps
 
 ```sh
@@ -226,7 +257,10 @@ sh extension/test/run.sh
 ```
 
 `run.sh` runs `node --check` on every extension file, greps the Agree
-guard, then runs ten test files. The first, `models-json.cjs`, lints
+and Enable guards (and fails on a guard md5 that differs from its
+baseline), then runs thirteen test files. `e2e-mock.mjs`, the last, loads
+the extension into Playwright's Chromium against local fixture pages; it
+skips where Playwright, Chromium or openssl is missing. The first, `models-json.cjs`, lints
 `extension/models.json` without jsdom. The page tests build a jsdom window from
 `page.html` of a recorded run, restore the values from `forms.json`, load
 the content scripts into it and call the selectors and handlers. Every
@@ -281,9 +315,8 @@ python/.venv/bin/python python/scripts/ext_dryrun.py --projects <project-id> --m
 Flags from `ext_dryrun.py --help`: `--projects` (required, comma-separated),
 `--models` (default `claude-haiku-4-5`), `--expect PROJECT=STATUS` (pins
 `dry-run` or `skipped` for a project; repeatable), `--step-by-step` (ticks
-the step-by-step box; the script presses Continue before Next and Next job
-on the dry-run end panel with trusted clicks and checks the log for the
-panel lines), `--timeout-min` (default 8), `--chrome-major` (the Chrome for
+the step-by-step box and checks that a 1.1.0 dry run still shows no
+confirmation panel; it needs at least one job that ends `dry-run`), `--timeout-min` (default 8), `--chrome-major` (the Chrome for
 Testing version for attempt b), `--attempts` (default `ab`), `--profile`,
 `--config`, `--out`, `--download-dir` (where the Runs page's downloaded
 log lands; default `<out>/downloads/`).
@@ -305,9 +338,9 @@ What you see at the end:
 
 ```text
 job  project                          model              status      message
-1    <project-id>                     claude-haiku-4-5   dry-run     dry run: stopped on the Agreements page with the checkbox ticked; Agree was not clicked
+1    <project-id>                     claude-haiku-4-5   dry-run     dry run: stopped before Enable; in some projects the Enable click enables the model, so a dry run never clicks it
 
-PASS <project-id>/claude-haiku-4-5: expected status 'dry-run' with 'checkbox ticked' in the message; got 'dry-run' - '...'
+PASS <project-id>/claude-haiku-4-5: expected status 'dry-run' with 'stopped before Enable' in the message; got 'dry-run' - '...'
 
 evidence: python/recon/ext-<timestamp>
 ```
@@ -379,40 +412,62 @@ walks the dashboard tabs.
 
 ## 8. Updating the model list
 
-`extension/models.json` is an array of one entry per line. Each entry has
-`slug`, `name`, `launchStage`, `releaseDate` (`YYYY-MM-DD`), `apiOrder`
-(1-based position in the API default order, oldest = 1) and, when they
-apply, `requiresManualConsent: true` and `deprecated: true`. The popup
-sorts the list by `releaseDate`, newest first, and the `latest` link ticks
-the newest GA, dated, non-deprecated entry of each model line
-(`docs/models.md`, "Ordering").
+`extension/models.json` is written by `scripts/models/fetch_models.py
+--write` in a canonical form: 2-space-indented JSON, a fixed key order and
+the recency order (`scripts/models/README.md`, "The candidate file"). Each
+entry has `slug`, `name`, `launchStage`, `releaseDate` (`YYYY-MM-DD`),
+`apiOrder` (1-based position in the API default order, oldest = 1) and,
+when they apply, `requiresManualConsent: true` and `deprecated: true`. The
+generator adds `dateSource` (`google-docs` or `undated`) and, for an
+undated slug, `firstSeen`. The popup sorts the list by `releaseDate`,
+newest first, and the `latest` link ticks the newest GA, dated,
+non-deprecated entry of each model line (`docs/models.md`, "Ordering").
 
-1. List the API and compare it with the file. The script needs a bearer
-   token and a quota project. `--compare` reports added and removed slugs
-   and keeps the hand-set fields of the current file:
+Every Monday the workflow `.github/workflows/models-refresh.yml` runs the
+generator and, when the file changed, opens or updates one pull request
+from the branch `models-refresh` with a summary of added, vanished and
+undated slugs. Review that pull request with steps 2 to 5 below; the
+workflow never merges and never tags. The workflow fails (and opens no pull
+request) when a GA entry has stayed undated for more than 30 days: fill its
+date by hand. It runs only once the repository variables `GCP_WIF_PROVIDER`
+and `GCP_SA_EMAIL` (and `GCP_QUOTA_PROJECT`) are set; the workflow's header
+comment lists the Workload Identity Federation setup. Locally:
+
+1. Regenerate the file in place. The script needs a bearer token and a
+   quota project. The API gives the slugs, `launchStage` and `apiOrder`;
+   every hand-set field of the current file wins. A new slug takes its date
+   from the Google per-model page when the page has one, else it stays
+   undated and the run names it and exits 1 after writing (`--allow-undated`
+   accepts it). A slug that left the API stays with `deprecated: true`
+   proposed. An empty or unauthorised listing writes nothing and exits 2:
 
    ```sh
    python3 -I scripts/models/fetch_models.py --quota-project <PROJECT_ID> \
-       --compare extension/models.json --latest > /tmp/models-candidate.json
+       --write extension/models.json --summary-md /tmp/models-summary.md --latest
+   git diff extension/models.json
    ```
 
-   Offline, from a saved listing: add `--dry-run --fixture
+   Offline, from a saved listing: add `--fixture
    scripts/models/fixtures/publisher-models-<date>.json`. Save a new listing
    with `--save-raw` when the set changed (`scripts/models/README.md`).
-2. Hand-edit the candidate before it replaces the file. Check `name` (the
-   API has no display name, the script derives it from the slug). Fill
-   `releaseDate` for a new slug from the Google per-model page ("Release
-   date:") and the Anthropic per-model page ("Released:"). Google's date wins
-   when they differ. Set `requiresManualConsent: true` when the model page
-   has an extra consent control (one dry run on that page shows it). Set
-   `deprecated: true` on a slug that left the API instead of removing it.
-   Put the result back in the one-entry-per-line style of the current file
-   and record the dates and sources in `docs/models.md`.
+2. Review the diff and edit the file where needed. Check `name` (the API
+   has no display name, the script derives it from the slug). Check a
+   scraped `releaseDate` against the Anthropic per-model page ("Released:");
+   Google's date wins when they differ. Fill `releaseDate` of an undated
+   slug from the Google per-model page ("Release date:"), set `dateSource`
+   to `google-docs` (or `anthropic`) and remove `firstSeen`. Set
+   `requiresManualConsent: true` when the model page has an extra consent
+   control (one dry run on that page shows it). Confirm or revert a
+   proposed `deprecated: true`; never remove an entry. Re-run the generator
+   with `--write` to restore the canonical form, then with `--check` (exit
+   0 means canonical), and record the dates and sources in
+   `docs/models.md`.
 3. Run the lint on its own, then the whole suite. The lint fails on an
    empty file, a duplicate or invalid slug and a `@` in a slug. It also
    fails on a bad date, a duplicate or non-positive `apiOrder`, a
-   non-boolean flag and a file out of recency order. An empty `releaseDate`
-   means undated and passes:
+   non-boolean flag, a `dateSource` other than `google-docs`, `anthropic`
+   or `undated`, a `firstSeen` that is not a date, and a file out of recency
+   order. An empty `releaseDate` means undated and passes:
 
    ```sh
    node extension/test/models-json.cjs

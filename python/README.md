@@ -35,6 +35,14 @@ browser dry run, bump the version and tag) is `docs/MAINTENANCE.md`.
 
     python/.venv/bin/python python/scripts/recon.py --project my-gcp-project --model claude-haiku-4-5
 
+**Warning (1.1.0): `recon.py` clicks Enable in its step 02.** In some
+projects that click enables the model at once, with no questionnaire
+(`docs/scoping/05-enable-without-form.md`, Phase 0 run 1). The script then
+still prints "THE MODEL HAS NOT BEEN ENABLED", which can be false. Do not run
+`recon.py` or `gallery_recon.py` on a project and model you do not want
+enabled. To record the Enable area without a click, use the read-only
+DevTools snippet in `scripts/phase0/` instead.
+
 Snapshots (page.html, screenshot.png, url.txt, forms.json) land in
 `python/recon/<timestamp>-<project>-<model>/NN-<step>/`. On failure the
 current page is dumped as `99-failure`. The dumps hold the filled form, so
@@ -126,7 +134,10 @@ text as the message.
 | `test/content-guard.cjs` | Every refusal of `clickAgreeGuarded()`: dry run, stop, wrong job or phase, the real Agreements page served under another project, another vendor's path or another product id, a page that does not name the model (exact version: Claude Sonnet 5 is not Claude Sonnet 5.5 and the reverse), a run started in dry-run mode, a stale run id, a second click for the same job, anything that changes while the click is being recorded, a console dialog open at click time; that live mode with every condition met clicks Agree exactly once (in jsdom only); that a dry run on a page that is not the job's fails instead of reporting `dry-run`; that the model name is judged on the rendered Purchase summary (a body that renders late is waited for, stale questionnaire text is not trusted); and that the post-Agree wait accepts only a dialog that appeared after the click and names the job's model. |
 | `test/main-loop.cjs` | The page loop in `content/main.js` with a fake `chrome`: `assertMayAct()` refusing after Stop, after a replaced run and on another project's page; the tick-level project check; one document, one job (a page that reported a job never acts for the next one, in the same project or another, whether it shows the enabled state, an Enable button or the ticked Agreements page, while a fresh document does); an idle tab reading storage once and polling only while a run is active; `handled` reset after a cleared "Enable APIs" dialog; attempts exhausted and fatal-error routing; one result per job; the badge and the mirrored step line; on the real ticked Agreements dump, one live Agree click reported `unverified` and no click without `?project=`; and with step-by-step on, the "Enable APIs" dialog cleared during the wait followed by a trusted Continue (one click, not a failed job), an error dialog disabling Continue and a Stop ending the loop, and the dry-run Next job / Stop panel. |
 | `test/dialog-step.cjs` | `clearBlockingDialog()` on the real "Enable APIs" dialog: one Enable click per job, a second appearance fails the job, a non-Enable button is refused. |
-| `test/model-step.cjs` | `handleModelPage()`: a URL naming another model than the job's fatal before any decision; Enable clicked once on the plain page, skipped on the enabled page only once the enabled state held for two polls and 500 ms (an Enable button one poll after the Studio link is still clicked), a disabled Enable never clicked, the "Enable APIs" dialog cleared first, a click that does not leave the model page fails at once; a disabled Enable next to an unchecked consent checkbox (synthetic and run E) fails at once with the manual-step message, while run F's radio-card page is clicked as usual. |
+| `test/model-step.cjs` | `handleModelPage()`: a URL naming another model than the job's fatal before any decision; Enable clicked once on the plain page, skipped on the enabled page only once the enabled state held for two polls and 500 ms (an Enable button one poll after the Studio link is still clicked), a disabled Enable never clicked, the "Enable APIs" dialog cleared first, (1.1.0) a dry run never clicks Enable, and a full run's click that neither leaves the model page nor shows the enabled state ends unverified; a disabled Enable next to an unchecked consent checkbox (synthetic and run E) fails at once with the manual-step message, while run F's radio-card page is clicked as usual. |
+| `test/enable-no-form.cjs` | (1.1.0) The Enable click that enables the model with no questionnaire, on hand-made fixtures from Phase 0 run 1 (never skips): the questionnaire route, done on the held enabled state or the success snackbar, unverified on the timeout or an error, the dry-run stop, the re-entry rule (never a second click, never skipped), every refusal of `clickEnableGuarded()`, step-by-step (a trusted Continue, or the user's own Enable click judged), consent precedence, the "Open in studio" fallback, the console's refusal, a blocker and the "Enable APIs" dialog after the click. |
+| `test/compat.cjs` | (1.1.0) Backward compatibility with 1.0.0 (snapshots under `test/fixtures/v1.0.0/` and `test/fixtures/v0.9.0/`): 0.9.0 and 1.0.0 settings exports import with no notice, a 1.1.0 export reads in 1.0.0 with one notice, the run-log database opens both ways with no schema change, a 1.0.0 job record reads as nothing on record, the manifest permissions are unchanged. |
+| `test/e2e-mock.mjs` | (1.1.0) The unpacked extension in Playwright's Chromium against local HTTPS fixture pages at the console address: the real popup drives a dry run (no Enable click), a full run (no-form done, enabled skipped, plain flow to the questionnaire route), a repeat run (the pair left out) and a step-by-step run (a trusted Continue). Wiring only; skips without Playwright, Chromium or openssl. |
 | `test/questionnaire-step.cjs` | `handleQuestionnaire()` on the real filled form: product id recorded, another model refused, a URL without a parsable `model=` refused before anything is recorded, Next clicked once when valid, Next not clicked and the job failed with the field's name when a field is `ng-invalid` (class injected by the test), hidden hosts ignored, a dropdown value the console does not offer fatal on the first attempt with the offered names, AUP details filled only for Yes. |
 | `test/step-by-step.cjs` | The confirmation panel: untrusted clicks ignored, a trusted Continue (jsdom's own event dispatch; the helper in `lib/env.cjs` fails the file when jsdom's internals move) recorded for the guard, a console dialog disabling Continue and naming the dialog, the "Enable APIs" dialog cleared from the wait, Stop ending the wait; `handleQuestionnaire` and `handleAgreements` with step-by-step on: the user's own Next seen through the route, the user's own Agree seen through a capture-phase listener (a trusted click; key events alone never count), a success dialog without a user activation ending the job `unverified` with nothing recorded, an error dialog keeping the wait going, a Continue after the user's Agree ignored, a dialog refusal by the guard re-asking instead of failing, the dry-run Next job / Stop panel (the user's own Agree or a purchase confirmation while it waits ending the job `unverified` with the purchase on record), the terms box re-rendered before the tick failing the job, a full run clicking Agree once after a trusted Continue. |
 | `test/selectors.cjs` | Every locator and URL check against the saved console pages plus `dom.js` helpers on synthetic markup; the blocker rules on synthetic markup (accept controls, the questionnaire's listbox skip, the controls counted inside the terms box, flow dialogs, switch inputs, live-region banner names) and the absence control over every dump. |
@@ -186,18 +197,17 @@ fills the extension's options page from `config.local.json` with the DRY
 RUN box ticked (verified in `chrome.storage` before and after Start), starts
 a run from the popup page and polls the results for up to `--timeout-min`
 (default 8). With `--step-by-step` the extension's step-by-step box is
-ticked too and the script presses the panel's buttons with real (trusted)
-Selenium clicks: Continue before Next, and Next job on the dry-run end
-panel of the Agreements page; it never presses anything before Agree (a dry
-run never asks; being asked makes it stop the run) and checks the run's log
-for the panel and click lines afterwards.
+ticked too, and the script checks that the dry run still shows no
+confirmation panel (since 1.1.0 a dry run stops before Enable). It needs at
+least one job that ends `dry-run` for that check. An "ask" API-enablement
+policy in the profile shows a panel and makes the script stop the run.
 Screenshots of the worker tab per phase and at the end of each job
 (`-final.png` is the last frame seen while the job was running, `-after.png`
 the first frame after its result; a screenshot blocks while the console is
 still painting, so slow poll iterations are logged), the extension log
 (`extension-log.txt`) and `results.json` land in
-`python/recon/ext-<timestamp>/`. Every job must end `dry-run` (the terms
-checkbox ticked, Agree not clicked) or `skipped` (already enabled);
+`python/recon/ext-<timestamp>/`. Every job must end `dry-run` (stopped
+before Enable, nothing clicked on the model page) or `skipped` (already enabled);
 `--expect PROJECT=STATUS` pins the status for a project. Then the script
 opens the extension's Runs page in the same session at a 900 x 700
 viewport (`runs-900x700.png`): the run just finished must be listed first

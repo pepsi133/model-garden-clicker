@@ -153,17 +153,58 @@
   S.model = {
     /**
      * True when the model is already enabled for this project: the
-     * call-to-action stack shows the "Open in Agent Studio" link
-     * (vertex-ai-open-generation-ai-studio-button) and the Enable wrapper
-     * (vertex-ai-request-access-button) is gone. No "Enabled" text exists in
-     * this flow.
+     * Studio wrapper (vertex-ai-open-generation-ai-studio-button) is present
+     * and the Enable wrapper (vertex-ai-request-access-button) is gone. No
+     * "Enabled" text exists in this flow. Second locator: a link or button
+     * in the call-to-action stack reading "Open in studio" (the wording
+     * since November 2026, Phase 0 run 1) or "Open in Agent Studio" (the
+     * October wording), compared case-insensitively. The same signal ends
+     * the wait after an Enable click that enabled the model with no
+     * questionnaire.
      */
     isAlreadyEnabled: function () {
       if (D.q("vertex-ai-request-access-button")) return false;
       if (D.q("vertex-ai-open-generation-ai-studio-button")) return true;
       const stack = D.q("vai-model-garden-call-to-action-button-stack");
       if (!stack) return false;
-      return D.qa("a, button", stack).some((el) => D.text(el) === "Open in Agent Studio");
+      return D.qa("a, button", stack).some((el) => STUDIO_LINK_TEXTS.includes(D.text(el).toLowerCase()));
+    },
+
+    /**
+     * The console's snackbar after an Enable click that enables the model
+     * with no questionnaire (Phase 0 run 1): "The model is enabled
+     * successfully." A visible snackbar or alert whose trimmed lower-case
+     * text starts with "the model is enabled", or null. It does not name
+     * the model; the caller ties it to its own click (it was not visible
+     * before the click).
+     */
+    enableSuccessSnackbar: function () {
+      return snackbars().find((el) => D.text(el).toLowerCase().startsWith("the model is enabled")) || null;
+    },
+
+    /**
+     * The progress snackbar the console shows a few seconds after such a
+     * click: "Enabling model, it may take a few seconds." It marks the
+     * click as accepted; it is not success.
+     */
+    enableProgressSnackbar: function () {
+      return snackbars().find((el) => D.text(el).toLowerCase().startsWith("enabling model")) || null;
+    },
+
+    /**
+     * Watch for the user's own activation of the model page's Enable
+     * (step-by-step): a capture-phase listener on the document that calls
+     * `callback("click")` for a trusted click whose target is inside the
+     * Enable button (Enter or Space on the focused button fires the same
+     * trusted click). Returns the function that removes the listener.
+     */
+    onEnableActivation: function (callback) {
+      const onClick = (ev) => {
+        const node = S.model.enableButton();
+        if (node && ev && ev.isTrusted === true && ev.target && node.contains(ev.target)) callback("click");
+      };
+      document.addEventListener("click", onClick, true);
+      return () => document.removeEventListener("click", onClick, true);
     },
 
     /**
@@ -327,16 +368,19 @@
      * The "Enable APIs" dialog (apis-enabler, h1 "Enable APIs", body "The
      * Agent Platform API must be enabled to use this page.", buttons Send
      * feedback / Cancel / Enable). It can sit on any of the three pages.
-     * Returns { dialog, enableButton } when it is in the DOM, else null.
-     * enableButton is the dialog's own button whose trimmed text is exactly
-     * "Enable"; the caller re-checks that text before clicking.
+     * Returns { dialog, enableButton, title, text } when it is in the DOM,
+     * else null. enableButton is the dialog's own button whose trimmed text
+     * is exactly "Enable"; the caller re-checks that text before clicking.
+     * title and text are the dialog's heading and body (the body names the
+     * API: the API-enablement policy's log and panel quote it).
      */
     findApiEnableDialog: function () {
       for (const dialog of D.qa(DIALOG_SELECTOR)) {
-        const isApi = !!D.q("apis-enabler", dialog) || dialogTitle(dialog) === "Enable APIs";
+        const title = dialogTitle(dialog);
+        const isApi = !!D.q("apis-enabler", dialog) || title === "Enable APIs";
         if (!isApi) continue;
         const enableButton = D.qa("button", dialog).find((b) => D.text(b) === "Enable") || null;
-        return { dialog, enableButton };
+        return { dialog, enableButton, title, text: dialogText(dialog) };
       }
       return null;
     }
@@ -751,6 +795,14 @@
     if (boxes.size !== 1) return null;
     const box = boxes.values().next().value;
     return box.closest(`${BANNER}, ${DIALOG_SELECTOR}, .cdk-overlay-container`) ? null : box;
+  }
+
+  const STUDIO_LINK_TEXTS = ["open in studio", "open in agent studio"];
+
+  /** Visible snackbars and alerts outside any dialog: the shapes the console's mat-snack-bar renders. */
+  function snackbars() {
+    return D.qa('mat-snack-bar-container, .mat-mdc-snack-bar-container, simple-snack-bar, [role="alert"], [role="status"]')
+      .filter((el) => !inDialog(el) && D.isVisible(el));
   }
 
   function agreeButtonNode() {

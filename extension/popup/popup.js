@@ -67,7 +67,7 @@
     const o = await chrome.storage.local.get(KEYS.SETTINGS);
     const live = Object.assign({}, K.DEFAULT_SETTINGS, o[KEYS.SETTINGS] || {}).live_mode === true;
     if (!live) {
-      const ok = confirm("Switch to FULL RUN? In a full run the extension clicks Agree and makes Marketplace purchases that bill the project. Starting a full run asks once more.");
+      const ok = confirm(`Switch to FULL RUN? In a full run the extension clicks Enable and Agree and makes Marketplace purchases that bill the project. ${K.ENABLE_COMMITS_NOTE} Starting a full run asks once more.`);
       if (!ok) return;
     }
     const r = await K.saveSettings(chrome.storage.local, { live_mode: !live });
@@ -87,7 +87,10 @@
   function renderStepToggle(on, running, offName) {
     const btn = $("step-toggle");
     if (!btn) return;
-    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    // A switch: on (aria-checked true, knob right) is fast mode, i.e.
+    // step-by-step off; off is slow mode (step_by_step true).
+    btn.setAttribute("aria-checked", on ? "false" : "true");
+    btn.classList.toggle("locked", running);
     setIf("step-toggle-label", (el) => { el.textContent = on ? "slow mode" : offName; });
     // One icon at a time: the snail for slow mode, the warning sign for
     // step-by-step off ("fast mode", or "kubardy mode" with the options
@@ -98,8 +101,8 @@
     setIf("icon-warning", (el) => { el.style.display = on ? "none" : ""; });
     const lock = running ? " A run is in progress: stop it before changing this." : "";
     btn.title = on
-      ? `slow mode: step-by-step confirmation is on. The extension fills each page and waits for your Continue before Next and before Agree. Click for ${offName} (no pauses).${lock}`
-      : `${offName}: step-by-step confirmation is off. The extension runs each job through without pausing: no Continue before Next, and in a full run no Continue before Agree. Click for slow mode (a Continue before Next and before Agree).${lock}`;
+      ? `slow mode: step-by-step confirmation is on. In a full run the extension waits for your Continue before Enable, Next and Agree; a dry run stops before Enable. Click for ${offName} (no pauses).${lock}`
+      : `${offName}: step-by-step confirmation is off. The extension runs each job through without pausing: in a full run no Continue before Enable, Next or Agree. Click for slow mode (a Continue before Enable, Next and Agree in a full run).${lock}`;
   }
 
   /* ---------------------------------------------------------- models.json */
@@ -294,6 +297,49 @@
     el.textContent = text || "";
   }
 
+  /** " in 12:40": a finished run's total time (start to end), or "" when either is not on record. */
+  function totalTimeText(run) {
+    return run && typeof run.startedAt === "number" && typeof run.finishedAt === "number" ? ` in ${K.formatDuration(run.finishedAt - run.startedAt)}` : "";
+  }
+
+  /*
+   * The progress line under the status: a thin bar and "N/T jobs · P % ·
+   * elapsed mm:ss · ~mm:ss left" (MGC.runProgress / progressText). Shown
+   * while a run is active and while a finished run's summary is shown;
+   * hidden otherwise. While a run is active a one-second interval
+   * recomputes this line alone from the last rendered state (render()
+   * itself runs on every storage change); the interval is cleared when the
+   * run ends.
+   */
+  let lastProgress = null; // { o, running, paused } of the last render
+  let progressTimer = null;
+
+  function renderProgress() {
+    const box = $("progress");
+    if (!box || !lastProgress) return;
+    const { o, running, paused } = lastProgress;
+    const run = o[KEYS.RUN];
+    const shown = !!run && (running || K.summaryPending(o[KEYS.SUMMARY_ACK], run));
+    box.hidden = !shown;
+    const fill = box.querySelector(".fill");
+    const text = box.querySelector(".text");
+    if (!shown) {
+      if (fill) fill.style.width = "0%";
+      if (text) text.textContent = "";
+      return;
+    }
+    const p = K.runProgress(o[KEYS.QUEUE] || [], run, Date.now(), paused);
+    if (fill) fill.style.width = `${p.percent}%`;
+    if (text) text.textContent = K.progressText(p);
+  }
+
+  function updateProgress(o, running, paused) {
+    lastProgress = { o, running, paused };
+    renderProgress();
+    if (running && !progressTimer) progressTimer = setInterval(renderProgress, 1000);
+    else if (!running && progressTimer) { clearInterval(progressTimer); progressTimer = null; }
+  }
+
   /**
    * The end-of-run summary block above the results: shown while the
    * finished run's summary is unacknowledged (the same record the worker
@@ -310,7 +356,7 @@
     if (!pending) return;
     const s = K.runSummary(o[KEYS.QUEUE] || []);
     const add = (cls, textContent) => { const d = document.createElement("div"); d.className = cls; d.textContent = textContent; box.appendChild(d); return d; };
-    add("title", `Run ${run.reason || "finished"}: ${s.total} job(s)`);
+    add("title", `Run ${run.reason || "finished"}: ${s.total} job(s)${totalTimeText(run)}${run.checkOnly === true ? " [DRY RUN · CHECK ONLY]" : ""}`);
     add("counts", K.summaryCountsText(s.counts));
     for (const l of s.lines) add("line", l.text);
     if (s.more > 0) add("more", `and ${s.more} more`);
@@ -330,7 +376,7 @@
   /* ---------------------------------------------------------- deep links */
 
   /*
-   * A deep link (docs/scoping/03-deep-links.md) fills the project IDs and
+   * A deep link (extension/README.md, "Open the popup from a link") fills the project IDs and
    * the models after a confirm. It runs only when the page is a tab:
    * popup.html?tab=1&v=1&projects=p-a,p-b&models=latest, from the address
    * bar or a bookmark; the query string is the link. The path:
@@ -438,12 +484,16 @@
     const live = running && o[KEYS.RUN] ? o[KEYS.RUN].live === true && settings.live_mode === true : settings.live_mode === true;
     const lock = running ? " A run is in progress: stop it before changing the mode." : "";
     setIf("mode", (mode) => {
-      mode.textContent = live ? "MODE: FULL RUN" : "MODE: DRY RUN";
-      mode.className = "mode " + (live ? "live" : "dry");
-      mode.setAttribute("aria-pressed", live ? "true" : "false");
+      // The switch's track comes first; only the text node after it changes,
+      // so textContent stays exactly "MODE: DRY RUN" / "MODE: FULL RUN".
+      const text = live ? "MODE: FULL RUN" : "MODE: DRY RUN";
+      const label = mode.lastChild && mode.lastChild.nodeType === 3 ? mode.lastChild : mode.appendChild(document.createTextNode(""));
+      label.nodeValue = text;
+      mode.className = "mode " + (live ? "live" : "dry") + (running ? " locked" : "");
+      mode.setAttribute("aria-checked", live ? "true" : "false");
       mode.title = live
-        ? `Full run: the extension clicks Agree and makes purchases that bill the project. Click to switch to DRY RUN.${lock}`
-        : `Dry run: fills the forms, stops on the Agreements page, never clicks Agree. Click to switch to FULL RUN (asks for confirmation).${lock}`;
+        ? `Full run: the extension clicks Enable and Agree and makes purchases that bill the project. ${K.ENABLE_COMMITS_NOTE} Click to switch to DRY RUN.${lock}`
+        : `Dry run: opens each model page and stops before Enable; never clicks the model's Enable or Agree. Click to switch to FULL RUN (asks for confirmation).${lock}`;
     });
     renderStepToggle(settings.step_by_step === true, running, K.stepOffName(settings));
 
@@ -501,11 +551,14 @@
     } else {
       status = "idle";
     }
+    // A check-only run (the run snapshot's checkOnly, a dry run) says so next to its mode.
+    if (running && o[KEYS.RUN] && o[KEYS.RUN].checkOnly === true) status = `[DRY RUN · CHECK ONLY] ${status}`;
     const counts = {};
     for (const j of queue) counts[j.status] = (counts[j.status] || 0) + 1;
     const summary = Object.entries(counts).map(([k, v]) => `${k} ${v}`).join(", ");
     setIf("status", (el) => { el.textContent = summary ? `${status} | ${summary}` : status; });
     setIf("step", (el) => { el.hidden = !step; el.textContent = step; });
+    updateProgress(o, running, paused);
     renderSummary(o, running);
 
     const results = $("results");
@@ -550,6 +603,9 @@
     // it, so one tick cannot silently disable the cross-run guard for a
     // later run.
     setIf("include-done", (el) => { el.checked = false; });
+    // The "Check only" box is a per-run choice the same way: unchecked on
+    // every open, spent by every Start click, never stored.
+    setIf("check-only", (el) => { el.checked = false; });
     const models = await loadModels();
     if ($("models")) renderModels(models, freshVersion ? null : (Array.isArray(ps.models) ? ps.models : null));
     // Record the version marker (and the reset selection) so the reset happens
@@ -585,6 +641,9 @@
       // started run): it is never carried into a later Start unnoticed.
       const includeDone = $("include-done") ? $("include-done").checked === true : false;
       setIf("include-done", (el) => { el.checked = false; });
+      // The "Check only" box is read and spent the same way.
+      const checkOnly = $("check-only") ? $("check-only").checked === true : false;
+      setIf("check-only", (el) => { el.checked = false; });
       const projects = projectIds();
       const models = selectedModels();
       // Only the empty lists are refused here, for instant feedback; the
@@ -594,6 +653,8 @@
       if (!models.length) return showError("select at least one model");
       const settings = Object.assign({}, K.DEFAULT_SETTINGS, (await chrome.storage.local.get(KEYS.SETTINGS))[KEYS.SETTINGS] || {});
       const live = settings.live_mode === true;
+      // One meaning per run: check only is a dry run's; the worker refuses the combination too.
+      if (checkOnly && live) return showError("Check only cannot be combined with FULL RUN: switch to DRY RUN or untick the box");
       // Only a full run asks for a confirmation; a dry run starts at once.
       if (live) {
         // The counts of pairs done and skipped in earlier runs come from the
@@ -617,6 +678,8 @@
         // a job that fails. The worker lowercases every slug it runs, so the
         // comparison is case-insensitive too (an extra slug typed as
         // "Claude-Fable-5-1" runs as claude-fable-5-1).
+        // 0.10.0: the Enable click can commit by itself (no questionnaire).
+        msg += ` ${K.ENABLE_COMMITS_NOTE}`;
         const latest = K.latestModelSlugs(currentModels).ticked;
         const lower = models.map((s) => s.toLowerCase());
         const has = (slug) => lower.includes(String(slug).toLowerCase());
@@ -636,7 +699,7 @@
       setIf("start", (el) => { el.disabled = true; });
       // The mode shown (and, for a full run, confirmed) travels with the
       // request; the worker refuses to start if the setting changed in between.
-      const reply = await send({ type: MSG.START, projects, models, live, includeDone });
+      const reply = await send({ type: MSG.START, projects, models, live, includeDone, checkOnly });
       if (!reply || !reply.ok) { showError((reply && reply.error) || "start failed"); setIf("start", (el) => { el.disabled = false; }); }
       else showLinkBanner(""); // the "Filled from a link" banner ends with the Start it announced
       render();

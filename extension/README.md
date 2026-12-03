@@ -21,6 +21,16 @@ an account and nothing is sent anywhere by the extension itself.
 After editing any file in this folder, click the reload icon on the
 extension's card in `chrome://extensions`.
 
+**A release ZIP next to, or instead of, the Chrome Web Store install.** An
+unpacked copy has another extension id, and with it its own local storage
+and its own IndexedDB. Settings move between the two only through the
+options page's **Export settings** and **Import settings**. The run logs and
+the purchased-pairs memory (the pairs an earlier run bought or enabled) do
+**not** move. Before a full run on the ZIP install, tick only pairs that are
+not done yet, or download the old install's run logs from its Runs page
+first. The model page's own enabled-state check still skips a model that is
+already enabled.
+
 ## Fill in the options
 
 1. Right-click the extension icon and choose **Options**, or click the
@@ -41,20 +51,52 @@ extension's card in `chrome://extensions`.
    ..." field. For **No** it is hidden and ignored.
 4. Leave the **DRY RUN** box ticked (see "Modes" below). Tick
    **Step-by-step confirmation** if you want to approve every Next and
-   Agree yourself. Leave **Advanced** alone unless a timeout needs changing
+   Agree yourself. Set **API enablement** for projects whose APIs you
+   manage elsewhere (see "API enablement" below). Leave **Advanced** alone unless a timeout needs changing
    (see "Advanced timing settings" below). **Export settings** and
    **Import settings** there save and load every setting as one JSON file
    (see "Export and import" below).
 5. Click **Save**. Save refuses with the reason when a required field or the
-   AUP details are missing or the advanced JSON is invalid.
+   AUP details are missing, a line of the API enablement overrides does not
+   follow the format, or the advanced JSON is invalid.
+
+### API enablement
+
+When a project lacks the Agent Platform API the console opens an "Enable
+APIs" dialog. The **API enablement** section (above **Advanced**) sets what
+the extension does with that dialog's Enable button. Neither field is
+required.
+
+- **Default policy**: `enable` (the default, the behaviour before this
+  setting existed) clicks the dialog's Enable; `ask` shows a panel in the
+  console tab each time (**Enable the API** / **Skip** / **Stop**, see
+  below); `never` clicks nothing and the job fails with a message that
+  names the API.
+- **Per-project overrides**: one line per project, `project-id: enable`,
+  `ask` or `never` (spaces around the colon allowed, blank lines ignored).
+  The project ID is matched without regard to case; a line here wins over
+  the default policy. Save refuses a line that is not a valid project ID
+  followed by one of the three policies, naming the line.
+- A project whose APIs are managed by Terraform or another tool gets a
+  `never` line (for example `my-terraform-project: never`): the extension
+  never changes its service configuration, so the next `terraform plan`
+  shows no drift. Its job fails with `API enablement required outside the
+  extension: the console asks to enable <API> in <project> ...`; enable the
+  API with your own tooling, then run the pair again.
+
+Every decision is logged as `API policy for <project>: <policy> (override
+or default); the console asks to enable <API>`. A check-only run never
+clicks the dialog, whatever the policy.
 
 ## Modes
 
 The options page has one mode control, a checkbox labelled **DRY RUN**
-that is ticked by default. While it is ticked the extension fills the forms
-but never approves or enables anything, and stops on the Agreements page.
-Unticked means a **full run**: the extension clicks Agree, which makes
-purchases that bill the project. The popup's header shows the mode as
+that is ticked by default. While it is ticked the extension opens each
+model page and stops before Enable: in some projects the Enable click alone
+enables the model (1.1.0, `docs/scoping/05-enable-without-form.md`), so a
+dry run never clicks Enable or Agree and never approves or enables a model.
+Unticked means a **full run**: the extension clicks Enable and Agree, which
+makes purchases that bill the project. The popup's header shows the mode as
 **MODE: DRY RUN** (neutral) or **MODE: FULL RUN** (red), and a full run asks
 for a confirmation when you click Start. The mode cannot be changed while a
 run is active: stop the run first. (Internally the setting is stored as
@@ -62,26 +104,69 @@ run is active: stop the run first. (Internally the setting is stored as
 
 The two settings can also be switched from the popup's header:
 
-- the **MODE** banner is a button. Clicking it switches between DRY RUN and
+- the **MODE** banner is a switch (off: DRY RUN, grey track; on: FULL RUN,
+  red track and red text). Clicking it switches between DRY RUN and
   FULL RUN; switching to FULL RUN asks for a confirmation first (starting a
   full run asks once more). Its tooltip explains the current mode and what
   a click does.
-- next to it, a second button shows the step-by-step setting: **slow mode**
+- next to it, a second switch shows the step-by-step setting (on: fast
+  mode, amber track; off: slow mode, grey track): **slow mode**
   with a snail icon while step-by-step confirmation is on, **fast mode**
   (or **kubardy mode** with the **inside joke** box ticked, the last box
   on the options page; it changes the text only) with a warning-sign icon (a triangle with an exclamation mark, in the
   same colour) while it is off: each job runs through without pausing, no
-  Continue before Next and, in a full run, none before Agree. The button's
+  Continue before Enable, Next or Agree in a full run. The switch's
   tooltip says so. Clicking it switches the setting, the icon and the label.
 
-Both buttons write the same settings the options page writes, through the
-same path, and both are refused with a message while a run is active. The
-options page's boxes follow what the popup switched.
+Both switches write the same settings the options page writes, through the
+same path, and both are refused with a message while a run is active (they
+are dimmed then, and their tooltips say why). The options page's boxes
+follow what the popup switched.
+
+### Check only
+
+The popup's **Check only: read whether each model is enabled; click
+nothing** box, under the include-done box, turns one dry run into an
+inventory. It is a per-run choice like the include-done box, not a mode:
+it starts unchecked on every popup open, every Start click spends it, and
+it is never stored as a setting. It travels as `checkOnly` in the Start
+request and sits in the run snapshot (`run.checkOnly`) and the run record.
+
+The worker still opens each model page. The content script runs the usual
+detection (the enabled state must hold for two poll intervals and at least
+500 ms, as in any run) and then ends the job without a click:
+
+| Result | When |
+|---|---|
+| `skipped` | The model is enabled: `skipped: already enabled (check only)`. |
+| `not-enabled` | The Enable button is offered, or the "Enable APIs" dialog shows (the project lacks the Agent Platform API). The message names which. |
+| `failed` | A blocker (a permission error, an extra consent control), a project the console cannot open, or a timeout, as in any run. |
+
+A check-only run never clicks anything: not the model page's Enable, not
+the "Enable APIs" dialog's Enable (the pre-action step that clears that
+dialog is skipped; a project without the API reads `not-enabled` for every
+model), and it never reaches the questionnaire or the Agreements page.
+FULL RUN refuses the box: the popup shows "Check only cannot be combined
+with FULL RUN: switch to DRY RUN or untick the box" and sends nothing, and
+the worker refuses such a Start too. The popup's status line, the
+end-of-run summary and the worker tab's badge read `[DRY RUN · CHECK
+ONLY]`; the Runs page shows `· check only` in the mode cell and the
+downloaded log in its `mode:` line. That download is the inventory.
+
+Since 1.1.0 a plain dry run also stops before the model page's Enable.
+Check only still differs in two ways: an offered Enable button ends the
+job `not-enabled` instead of `dry-run`, and the "Enable APIs" dialog is
+never cleared (a plain dry run clears it as the API-enablement policy
+says).
+
+The cross-run guard treats the results as any other: a `skipped` pair
+(enabled) is left out of later runs, so a later dry or full run does not
+open it again; a `not-enabled` pair is attempted again.
 
 ## The popup and "Open in a tab"
 
 Chrome caps an extension popup at 800 x 600 px and the popup uses all of
-it. The header (photo, title, the two header buttons, **Open in a tab**,
+it. The header (photo, title, the two header switches, **Open in a tab**,
 **Options**) and the inputs (the three-row project text area, the model
 checklist, the extra-slugs field, Start and Stop, the status line) keep
 their natural size and never sit inside a scroll region. The checklist is
@@ -105,7 +190,7 @@ A deep link opens the popup in a tab with the project IDs entered and the
 models ticked, after a confirmation. It fills the form and nothing else: it
 never starts a run and never changes the DRY RUN mode, step-by-step, the
 "Include pairs already done" box, the questionnaire values or the timing.
-The design and its threat model are in `docs/scoping/03-deep-links.md`.
+The threat model summary is in `docs/scoping/README.md`.
 
 The link is the popup page's own URL, for the address bar and bookmarks
 of a browser with the extension:
@@ -123,15 +208,15 @@ The keys (`&` separates them):
 | Key | Value | Required | Meaning |
 |---|---|---|---|
 | `v` | `1` | yes | The format version. |
-| `projects` | comma list of project IDs | yes | Each must be a valid Cloud project ID exactly as written (lower-case, 6-30 characters), none repeated, at most 23. |
+| `projects` | comma list of project IDs | yes | Each must be a valid Cloud project ID exactly as written (lower-case, 6-30 characters), none repeated, at most 200. |
 | `models` | comma list of model slugs, or `latest`, or absent | no | Slugs exactly as written, none repeated, at most 13. A slug in `models.json` is ticked; any other goes to the extra-slugs field, as the settings import does. `latest` ticks the newest GA model of each line on this machine (the same set as the `latest` link). Absent: nothing is ticked and the banner says so. |
 
-Limits and refusals: a link longer than 4,096 characters, any other key
+Limits and refusals: a link longer than 16,384 characters, any other key
 (there is no note or free-text key), a repeated key, a missing or wrong
-version, an invalid, empty or repeated id or slug, more than 23 projects
+version, an invalid, empty or repeated id or slug, more than 200 projects
 or 13 models, `latest` next to a slug list, a percent-encoding that cannot
-be decoded, or a joined list over the settings import's 2,000-character
-cap refuses the whole link with one reason in the popup's error line.
+be decoded, or a joined list over the settings import's 8,192-character
+list cap refuses the whole link with one reason in the popup's error line.
 Nothing is filled on a refusal. Keys and values are percent-decoded after
 the split, so an encoded `&`, `,` or `=` stays inside its value (and then
 fails the id or slug rule). A key that is not a plain name is not
@@ -144,7 +229,7 @@ to the slugs of this machine, or "no models"), the extra slugs, that OK
 replaces the three inputs and that nothing starts until Start is pressed,
 and then the first 16 project IDs with "and N more". Chromium cuts a long
 dialog message short, so the text is budgeted to 24 rows of 80 columns
-(the worst case of 23 IDs and 13 slugs fits) and the counts, the slugs and
+(the worst case of 200 IDs and 13 slugs fits; the first 16 IDs are listed) and the counts, the slugs and
 the "nothing starts" sentence come first; the banner and the textarea list
 every ID after OK. Cancel leaves the form as it was and discards the link.
 OK fills the textarea, the checklist and the extra-slugs field, saves them
@@ -225,10 +310,21 @@ unchanged: the same permissions, no `web_accessible_resources`, no
    least about 600 px wide it stays clear of the console's own Next and
    Agree buttons at the bottom left) shows, updated
    every second: job N of M with the project and
-   model and the job's elapsed time; the current step with its elapsed
+   model and the job's elapsed time, then the run's progress (the
+   percentage of jobs finished, the run's elapsed time and an estimate of
+   the time left, e.g. `· 25 % · 03:12 · ~09:30 left`); the current step
+   with its elapsed
    seconds and timeout (what the extension is waiting for or doing); what
    happens next in this phase and the next job's project and model. The
-   popup mirrors the current step under its status line. Leave that tab
+   popup mirrors the current step under its status line, and shows a
+   progress line under it while a run is active (and while a finished
+   run's summary is shown): a thin bar and `3/12 jobs · 25 % · elapsed
+   03:12 · ~09:30 left`, refreshed every second. The estimate is a guess:
+   the mean duration of the jobs finished so far times the jobs left. Jobs
+   the cross-run guard left out (they take no time) count as finished but
+   are not in the mean; until a navigated job has finished it reads
+   `estimating…`, while paused `paused`, and once the run has finished it
+   is gone. Leave that tab
    alone while a run is active: the extension refuses to act on a page that
    is not the job's project, the model page is checked against the job's
    model slug before anything is decided on it, and a job whose page
@@ -238,17 +334,15 @@ unchanged: the same permissions, no `web_accessible_resources`, no
    whatever project or model it shows, whether it reported its own job or
    the watchdog ended that job unreported; the navigation always brings a
    fresh page, and if it never lands the watchdog ends the job.
-6. In a dry run the extension clicks Enable as soon as the button is present
-   and enabled and no "Enable APIs" dialog is showing, fills the
-   questionnaire, clicks Next, checks that the Agreements page is the job's
-   own (the job's project and the product the questionnaire was for from
-   the URL at once; the model's exact name and version from the rendered
-   Purchase summary, waited for together with the terms checkbox and the
-   Agree button), ticks the terms checkbox and stops the instant the tick
-   is verified. It never clicks Agree. The results table marks the job
-   `dry-run`; if the page was not the job's, the job is marked `failed`
-   with the reason instead (a summary that never names the model fails
-   after `agreements_ready_ms`).
+6. In a dry run the extension waits for the model page to show an Enable
+   button that can be clicked (present, enabled, no "Enable APIs" dialog)
+   or the enabled state, and stops there. It never clicks Enable or Agree.
+   The results table marks the job `dry-run` (or `skipped` when the model is
+   already enabled). Before 1.1.0 a dry run clicked Enable, filled the
+   questionnaire and stopped on the Agreements page with the terms checkbox
+   ticked; in some projects the Enable click enables the model at once, so
+   1.1.0 stopped doing it. The questionnaire fill is now tested by a full
+   run with step-by-step on: the panel before Next shows the filled form.
 7. Click **Stop** at any time to end the run after the current action.
    **Pause**, next to Stop while a run is active, lets the current job
    finish and starts no new one; the button then reads **Resume**, and the
@@ -384,15 +478,54 @@ consent checkbox; see `docs/BACKLOG.md`). The extension never clicks a
 disabled Enable button. When Enable is disabled and an unchecked checkbox
 is on the page, the job is marked `failed` at once with a message naming
 the manual step; a disabled Enable with no such checkbox is waited for
-(`model_ready_ms`, three attempts) and then fails with a timeout. When an
-Enable click does not open the questionnaire within `nav_ms` the job is
-marked `failed` with a message that says so. Complete the step by hand in
-the console, then start the job again.
+(`model_ready_ms`, three attempts) and then fails with a timeout. Complete
+the step by hand in the console, then start the job again.
+
+### The Enable click (1.1.0)
+
+In some projects the model page's Enable click enables the model at once:
+no questionnaire, no Agreements page, no dialog. The console shows "Enabling
+model, it may take a few seconds.", then swaps the Enable button for "Open in
+studio" and shows "The model is enabled successfully." Whether a click does
+this depends on the project, the billing account or the organization, not on
+the model, so the extension treats every Enable click as one that can enable
+the model:
+
+- A dry run never clicks Enable.
+- In a full run the click goes through its own guard, `clickEnableGuarded()`
+  (the same checks as the Agree guard: the run, the mode now and at Start,
+  the job, the phase `model_enable`, the page's project and model, no open
+  dialog, no blocker, the button, and with step-by-step on a trusted
+  Continue). The click is recorded on the job (`enableClicked`) before it is
+  made. A model page that finds that record never clicks again; it judges
+  the page instead.
+- After the click the job waits up to `enable_confirm_ms` (default 90 s)
+  for the first of: the questionnaire route (the flow goes on as before);
+  the enabled state, held for two polls (`done`, "enabled: Enable clicked
+  and the enabled state seen on the model page (no questionnaire)"); the
+  success snackbar (`done`); the console's refusal dialog (`failed`,
+  "Enable refused by the console: ..."). A blocker, the timeout or any error
+  ends the job `unverified`. Every one of these except the questionnaire
+  route and the refusal records `enableCommitted`: the cross-run guard then
+  leaves the pair out of later runs, as after an Agree click.
+- A Stop, the watchdog or a reload while the job waits after the click ends
+  it `unverified` with `enableCommitted` recorded.
 
 If the console shows its "Enable APIs" dialog (the Agent Platform API must
 be enabled in the project), the extension clicks that dialog's Enable button,
-waits for it to close and continues. If the dialog comes back for the same
-job, the job is marked `failed`.
+waits for it to close and continues, as long as the project's API-enablement
+policy (options page, "API enablement") is `enable`, the default. If the
+dialog comes back for the same job, the job is marked `failed`.
+
+With the policy `ask` a panel in the console tab names the project and the
+API and offers **Enable the API** / **Skip** / **Stop**, whatever the
+step-by-step setting: a trusted click on **Enable the API** clicks the
+dialog's Enable (then as above); **Skip** ends the job `skipped-by-you`
+with nothing clicked and the run moves on; **Stop** ends the run. If you
+click the dialog's own Enable or Cancel in the console instead, the
+extension sees the dialog close and checks the page again. The watchdog is
+paused while the panel waits. With the policy `never` nothing is clicked
+and the job fails at once, naming the API.
 
 If a questionnaire field is rejected by the console (for example a website
 without `https://`), the job is marked `failed` with the field's name and
@@ -404,9 +537,10 @@ options page and start again.
 The next job starts the instant a result is recorded (the `settle_ms`
 setting can add a pause). Each phase of a job has a ten-minute watchdog
 (`watchdog_min`). A job that produces no result in that time is marked
-`failed` (or `unverified` when Agree had already been clicked) and the run
-moves on. If the model is already enabled for a project the job is marked
-`skipped`; the enabled state (the "Open in Agent Studio" link with no
+`failed` (or `unverified` when Agree had already been clicked, or Enable
+was clicked and its outcome was not known yet) and the run moves on. If the
+model is already enabled for a project the job is marked `skipped`; the
+enabled state (the "Open in studio" or "Open in Agent Studio" link with no
 Enable button) must hold for two poll intervals and at least 500 ms first
 (`poll_ms` is 250 by default), because the console can render that link a
 poll before the Enable button.
@@ -431,7 +565,8 @@ to continue.
 
 When a run ends, for any reason (all jobs processed, Stop, a failure, a
 lost tab), the badge in the worker tab turns into an end-of-run summary:
-the counts (done, dry-run, skipped, failed, unverified, stopped), one line
+a title with the reason, the number of jobs and the run's total time
+(e.g. `MG Clicker: run all jobs processed · 14 job(s) in 12:40`), the counts (done, dry-run, skipped, failed, unverified, stopped), one line
 per job with its project, model, status and a short message (at most
 twelve lines, then "and N more") and an **OK** button. It stays until you
 press OK: the summary is recorded in storage with the run's id, so a
@@ -457,29 +592,43 @@ not use) rather than switching tabs in front of it.
 ## Step-by-step confirmation
 
 With **Step-by-step confirmation** ticked in the options page (or the
-popup's header button on **slow mode**), the extension fills each page and
+popup's header switch on **slow mode**), the extension fills each page and
 then waits for you. The badge in the worker tab turns into a panel with a
-summary of the step and two buttons:
+summary of the step and two or three buttons:
 
+- before **Enable**, in a full run, once the model page shows an Enable
+  button that can be clicked: **Continue** makes the extension click Enable
+  (in some projects that enables the model at once); **Skip** ends the job
+  as `skipped-by-you` without clicking Enable (nothing is enabled), and the
+  run moves to the next job; **Stop** ends the run.
+  A click on the console's own Enable instead is seen and judged; the
+  extension then does not click;
 - before **Next**, once the questionnaire is filled and valid: **Continue**
-  makes the extension click Next; **Stop** ends the run;
-- before **Agree**, in a full run, once the terms checkbox is ticked:
-  **Continue** makes the extension click Agree (the purchase); **Stop** ends
+  makes the extension click Next; **Skip** ends the job as `skipped-by-you`
+  without clicking Next, and the run moves to the next job; **Stop** ends
   the run;
-- in a dry run there is no Agree to confirm: once the terms checkbox is
-  ticked the panel shows the dry-run message with **Next job** and **Stop**.
+- before **Agree**, in a full run, once the terms checkbox is ticked:
+  **Continue** makes the extension click Agree (the purchase); **Skip** ends
+  the job as `skipped-by-you` without clicking Agree (nothing is purchased),
+  and the run moves to the next job; **Stop** ends the run. A later run
+  attempts a `skipped-by-you` pair again, unlike `skipped` (already
+  enabled);
+- a dry run stops before Enable, so it shows no panel. (A dry run that
+  reaches the Agreements page, because you clicked Enable by hand, has no
+  Agree to confirm: once the terms checkbox is ticked the panel shows the dry-run message with **Next job** and **Stop**.
   The job ends `dry-run` on either; **Next job** lets the run go on, **Stop**
   stops the run after this job (the worker honours that stop only with the
   result of the job that is current, so a late result for an earlier job
   can never stop the run after a later one). The job does not end until
-  you press one.
+  you press one.)
 
 Only a click or keyboard activation that the browser marks as trusted
 (`event.isTrusted`: a real pointer click, Enter or Space on the focused
 button, or an automation driver) counts on **Continue** and **Next job**;
 clicks dispatched by page script are ignored and logged. **Stop** takes
 any click: a script-dispatched Stop can only end the run, which is
-harmless. The Agree guard additionally
+harmless. **Skip** takes any click too, because it clicks nothing: a
+script-dispatched Skip can only end the job. The Agree guard additionally
 requires that such a Continue was recorded for this job's Agree step within
 the last five minutes.
 
@@ -508,8 +657,10 @@ judged on your click, not reported `failed`.
 While a console dialog is open (an error, or the "Enable APIs" dialog) the
 panel's Continue is disabled and the dialog's title is shown in the panel;
 close it in the console and Continue is enabled again. The "Enable APIs"
-dialog is cleared by the extension itself (its Enable is clicked, as on any
-page) and the panel is shown again; a Stop during that dialog's close wait
+dialog is handled by the extension itself under the project's API-enablement
+policy (with `enable` its Enable is clicked, as on any page; with `ask` the
+**Enable the API** panel asks first; with `never` the job fails) and the
+panel is shown again; a Stop during that dialog's close wait
 is honoured at the next poll, not after the dialog's full timeout. A
 Continue never reaches the Agree guard while a dialog is open; if a dialog
 opens in the instant between your Continue and the click, in either of the
@@ -523,7 +674,8 @@ that check. The spent Continue is forgotten and the next one must be a
 fresh click. The extension asks again at most five times for one job.
 
 While a job waits, the popup's status reads `waiting for your confirmation
-on <project>/<model>: Next` (or `Agree`, or `Next job`), the job's phase is
+on <project>/<model>: Next` (or `Agree`, or `Next job`, or `Enable the API`
+for the API-enablement panel of the `ask` policy), the job's phase is
 `awaiting_confirmation`, and the watchdog is paused (it is re-armed when you
 continue), so taking your time never fails the job. If the extension is
 disabled and re-enabled while a job waits, the panel is gone but the run
@@ -535,8 +687,10 @@ is active.
 
 ## Switch to a full run
 
-1. Run at least one dry run and check that the form is filled correctly on the
-   Agreements page.
+1. Run at least one dry run to check the project IDs and access. A dry run
+   stops before Enable (1.1.0), so it does not show the filled form: run the
+   first full run with step-by-step on and check the form on the panel
+   before Next.
 2. Open the options page, untick **DRY RUN**, click **Save**. The mode cannot
    be changed while a run is active: stop the run first.
 3. The popup banner now reads **MODE: FULL RUN** in red. Starting a run asks
@@ -544,7 +698,8 @@ is active.
 4. The mode is fixed when the run starts: the popup sends the mode its
    banner showed (and, for a full run, that you confirmed), and the run is
    refused if the saved setting changed in between. In a full run the
-   extension clicks Agree once per job, and only when the page is the
+   extension clicks Enable once per job through its own guard (see "The
+   Enable click"); when the questionnaire opens, it clicks Agree once per job, and only when the page is the
    Agreements page of the job's project, product and model (exact version:
    a Claude Sonnet 5 job is refused on a Claude Sonnet 5.5 page), the terms
    checkbox is verified checked, the run is still the one that was started
@@ -581,13 +736,14 @@ finished.
 
 The **Advanced** section of the options page has **Export settings** and
 **Import settings**. Export saves one JSON file with what is stored: the
-questionnaire, step-by-step, the timing, runs to keep, the inside joke box,
-and the popup's project IDs, ticked models and extra slugs. The DRY RUN
+questionnaire, step-by-step, the API enablement policy and overrides, the
+timing, runs to keep, the inside joke box, and the popup's project IDs, ticked models and extra slugs. The DRY RUN
 mode and the per-run include box are never in it. Import fills the options
 page from such a file, or from a timing-only JSON like the Advanced field
 takes. Empty, null or missing values leave the current ones. Unknown keys
 are ignored and named in a notice. An invalid value, or a text over 2,000
-characters, refuses the whole file and the message names the key. A ticked
+characters, refuses the whole file and the message names the key; so does
+a project or model list over 8,192 characters joined. A ticked
 model that is not in the model list moves to the extra slugs, and the
 notice names it. Click **Save** to keep what was imported; Save also writes
 the project IDs and models to the popup (reopen the popup if it is open).
@@ -620,9 +776,10 @@ every use and fall back to the constants when nothing is stored.
 | `agreements_ready_ms` | 45000 | 1000-600000 | Purchase summary naming the model, terms checkbox and Agree button rendered on the Agreements page. |
 | `confirm_ms` | 60000 | 1000-600000 | Full run only: success or error dialog after Agree; used in full only when no dialog appears. |
 | `agree_grace_ms` | 15000 | 1000-600000 | Full run only: after an error dialog that is not the console's refusal, how long a success dialog may still arrive before the job is `unverified`; bounded by `confirm_ms`. |
+| `enable_confirm_ms` | 90000 | 10000-600000 | Full run only (1.1.0): after the model page's Enable click, the questionnaire route, the enabled state or the success snackbar; the job is `unverified` when none comes. |
 | `poll_ms` | 250 | 50-5000 | Poll interval of the page loop and of every wait above. |
 | `settle_ms` | 0 | 0-60000 | Pause between a job's result and the next job's navigation. |
-| `watchdog_min` | 10 | 1-60 | Per-phase watchdog (minutes); a phase without a result in that time fails the job. |
+| `watchdog_min` | 10 | 1-60 | Per-phase watchdog (minutes); a phase without a result in that time fails the job. A stored value that does not exceed the longest phase budget (a value saved by an older version) is raised for the run and logged once. |
 
 ## Files
 

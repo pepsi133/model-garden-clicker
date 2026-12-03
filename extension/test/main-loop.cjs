@@ -60,7 +60,7 @@ function boot(opts) {
   if (opts.forms) E.rehydrate(env.document, opts.forms);
   const live = opts.live === true;
   const state = {
-    settings: { business_name: "b", business_website: "https://b.example", contact_email: "a@b.example", headquarters: "x", industry: "x", intended_users: "x", use_cases: "x", aup_additional_requirements: "no", aup_details: "", live_mode: live, step_by_step: opts.stepByStep === true },
+    settings: Object.assign({ business_name: "b", business_website: "https://b.example", contact_email: "a@b.example", headquarters: "x", industry: "x", intended_users: "x", use_cases: "x", aup_additional_requirements: "no", aup_details: "", live_mode: live, step_by_step: opts.stepByStep === true }, opts.settings),
     queue: opts.queue || [Object.assign({ projectId: "proj-one", modelSlug: "claude-haiku-4-5", modelName: "Claude Haiku 4.5", status: "running", phase: "navigate", productId: null, agreeClicked: false }, opts.job)].concat(opts.moreJobs || []),
     current: opts.current === null ? null : (opts.current || { jobIndex: 0, phase: "navigate" }),
     run: opts.run || { runId: "r1", live },
@@ -95,7 +95,7 @@ function boot(opts) {
     }
   };
   env.K.URL_POLL_MS = 20;
-  env.K.TIMEOUTS.CONFIRM = 300; env.K.TIMEOUTS.AGREEMENTS_READY = 300; env.K.TIMEOUTS.MODEL_READY = opts.modelReady || 300; env.K.TIMEOUTS.NAV = 300;
+  env.K.TIMEOUTS.CONFIRM = 300; env.K.TIMEOUTS.AGREEMENTS_READY = 300; env.K.TIMEOUTS.MODEL_READY = opts.modelReady || 300; env.K.TIMEOUTS.NAV = 300; env.K.TIMEOUTS.ENABLE_CONFIRM = 300;
   if (opts.handler) env.A.handleModelPage = opts.handler;
   if (opts.agreementsHandler) env.A.handleAgreements = opts.agreementsHandler; // before main.js captures the handlers
   if (opts.beforeLoad) opts.beforeLoad(env); // a spy that must see what main.js does at load
@@ -176,12 +176,13 @@ function boot(opts) {
     t.stop();
   }
   {
-    // (ii) the stale model page where job 0 FAILED after its Enable click (the questionnaire never opened):
-    // the handler must not click Enable on this page for job 1.
-    const t = boot({ moreJobs: [pending("proj-one", "claude-sonnet-4-6")] });
+    // (ii) the stale model page where job 0 ended unverified after its Enable click (full run; the questionnaire
+    // never opened and no enabled state showed): the handler must not click Enable on this page for job 1.
+    const t = boot({ live: true, moreJobs: [pending("proj-one", "claude-sonnet-4-6")] });
     let clicks = 0; t.env.S.model.enableButton().addEventListener("click", () => { clicks += 1; });
     await until(() => t.results.length === 1, 3000);
-    ok(clicks === 1 && t.results[0].status === "failed" && /Enable was clicked but the questionnaire did not open/.test(t.results[0].message), "job 0: Enable clicked once, failed (no page change in jsdom)", JSON.stringify(t.results[0]) + " clicks=" + clicks);
+    ok(clicks === 1 && t.results[0].status === "unverified" && /^Enable clicked but neither the questionnaire nor the enabled state appeared/.test(t.results[0].message), "job 0 (full run): Enable clicked once, unverified (no page change in jsdom)", JSON.stringify(t.results[0]) + " clicks=" + clicks);
+    ok(t.updates.some((u) => u.enableClicked === true) && t.updates.some((u) => u.enableCommitted === true) && t.phases.includes("model_enable"), "the click was recorded before it was made, in phase model_enable, and committed at the end of the wait", JSON.stringify(t.updates) + " " + t.phases.join());
     advance(t);
     await sleep(1000);
     ok(clicks === 1 && t.results.length === 1, "job 1 (same project) in phase navigate: Enable is not clicked again for it, no result", `clicks=${clicks} ${JSON.stringify(t.results)}`);
@@ -361,7 +362,7 @@ function boot(opts) {
     await until(() => t.summary() !== null, 2000);
     const badge = t.badge() || "";
     ok(t.summary() !== null && t.badgeVisible(), "the summary panel is in the badge after a finished run (no run active)");
-    ok(/^MG Clicker: run all jobs processed · 14 job\(s\)\ndone 0 · dry-run 1 · skipped 1 · failed 12 · unverified 0 · stopped 0/.test(badge), "the badge text carries the reason, the job count and the six counts", badge);
+    ok(/^MG Clicker: run all jobs processed · 14 job\(s\)\ndone 0 · dry-run 1 · skipped 1 · skipped-by-you 0 · not-enabled 0 · failed 12 · unverified 0 · stopped 0/.test(badge), "the badge text carries the reason, the job count and the eight counts", badge);
     const lines = Array.from(t.env.document.querySelectorAll("#mgc-summary .mgc-summary-line")).map((l) => l.textContent);
     ok(lines.length === 12 && t.env.document.querySelector("#mgc-summary .mgc-summary-more").textContent === "and 2 more", "twelve per-job lines, then \"and 2 more\"", `${lines.length}`);
     ok(lines[0] === "proj-1 · claude-haiku-4-5 · dry-run · dry run: stopped on the Agreements page" && lines[1] === "proj-2 · claude-haiku-4-5 · skipped · skipped: already enabled", "each line: project, model, status, message", lines.slice(0, 2).join(" | "));
@@ -519,7 +520,7 @@ function boot(opts) {
     const badge = t.badge() || "";
     ok(/MG Clicker \[DRY RUN\] job 1\/2 · proj-one · claude-haiku-4-5 · 00:0\d/.test(badge), "badge line 1: mode, job N of M, project, model, elapsed", badge);
     ok(/step: waiting for a thing that never comes · \d s \/ 0 s/.test(badge), "badge line 2: the current step with elapsed / timeout, rendered the instant the wait started", badge);
-    ok(/then: click Enable, then the questionnaire · next job: proj-two · claude-opus-4-6/.test(badge), "badge line 3: the plan and the next job", badge);
+    ok(/then: stop before Enable \(dry run\) · next job: proj-two · claude-opus-4-6/.test(badge), "badge line 3: the plan and the next job", badge);
     ok(t.updates.some((u) => u.step === "waiting for a thing that never comes"), "the wait was mirrored into the job record as its step", JSON.stringify(t.updates));
     await until(() => t.updates.some((u) => u.step === "doing the thing"), 1000);
     ok(t.updates.some((u) => u.step === "doing the thing"), "a named action is mirrored too", JSON.stringify(t.updates));
@@ -756,6 +757,77 @@ function boot(opts) {
     t.stop();
   }
 
+  console.log("--- (T5) check only: the pre-action step never clears the \"Enable APIs\" dialog; the loop reports not-enabled and clicks nothing");
+  {
+    // run.checkOnly with the dialog on the model page: not-enabled at once, no button pressed, the real model handler never clicks.
+    const t = boot({ html: MODEL_HTML.replace("</body>", API_DIALOG + "</body>"), run: { runId: "r1", live: false, checkOnly: true } });
+    let pressed = 0;
+    for (const b of t.env.D.qa("button")) b.addEventListener("click", () => { pressed += 1; });
+    await until(() => t.results.length > 0, 3000);
+    await sleep(150);
+    const r = t.results[0];
+    ok(r && r.status === "not-enabled" && r.message === 'not enabled: the console asks to enable the Agent Platform API first ("Enable APIs" dialog); nothing was clicked (check only)' && t.results.length === 1 && pressed === 0,
+      "(T5) run.checkOnly and the dialog in the page: not-enabled naming the dialog, no button clicked (the dialog's Enable and the model Enable included)", `${JSON.stringify(t.results)} pressed=${pressed}`);
+    ok(!t.logs.some((m) => /"Enable APIs" dialog: clicked Enable/.test(m)), "(T5) no dialog clearing was logged", t.logs.join(" | "));
+    t.stop();
+  }
+  {
+    // (T5 control) the same page without checkOnly: the dialog's Enable is clicked (the pre-action step clears it) and the handler runs.
+    let calls = 0, enable = 0;
+    const t = boot({ html: MODEL_HTML.replace("</body>", API_DIALOG + "</body>"), handler: async () => { calls += 1; return { status: "dry-run", message: "x" }; } });
+    for (const b of t.env.D.qa("mat-dialog-container button")) b.addEventListener("click", () => { if (t.env.D.text(b) === "Enable") { enable += 1; t.env.D.q(".cdk-overlay-container").remove(); } });
+    await until(() => t.results.length > 0, 3000);
+    ok(enable === 1 && calls === 1 && t.results[0].status === "dry-run", "(T5 control) without checkOnly the dialog's Enable is clicked and the handler runs", JSON.stringify(t.results[0]));
+    t.stop();
+  }
+
+  console.log("--- (api policy) the pre-action step reports the status the dialog step returns");
+  {
+    // The real dialog step under the policy "ask": Skip on the panel -> the loop reports skipped-by-you, nothing clicked, the handler never runs.
+    let calls = 0, pressed = 0;
+    const t = boot({ html: MODEL_HTML.replace("</body>", API_DIALOG + "</body>"), settings: { api_enable_policy: "ask" }, handler: async () => { calls += 1; return { status: "dry-run", message: "x" }; } });
+    for (const b of t.env.D.qa("mat-dialog-container button")) b.addEventListener("click", () => { pressed += 1; });
+    await until(() => !!t.env.document.querySelector('#mgc-panel button[data-action="skip"]'), 3000);
+    const skipBtn = t.env.document.querySelector('#mgc-panel button[data-action="skip"]');
+    if (skipBtn) skipBtn.click();
+    await until(() => t.results.length > 0, 3000);
+    const r = t.results[0];
+    ok(r && r.status === "skipped-by-you" && r.message === 'skipped by you at the "Enable APIs" dialog for proj-one: nothing was clicked' && pressed === 0 && calls === 0,
+      "(api policy) Skip at the ask panel in the pre-action step: the loop reports skipped-by-you (status passthrough), no click, no handler", `${JSON.stringify(r)} pressed=${pressed} calls=${calls}`);
+    ok(t.phases.includes("awaiting_confirmation(api-enable)"), "(api policy) the loop's ask wait set awaiting_confirmation(api-enable)", t.phases.join());
+    t.stop();
+  }
+  {
+    // control: the policy never -> the loop still reports failed with the dialog step's message.
+    let calls = 0, pressed = 0;
+    const t = boot({ html: MODEL_HTML.replace("</body>", API_DIALOG + "</body>"), settings: { api_enable_policy: "never" }, handler: async () => { calls += 1; return { status: "dry-run", message: "x" }; } });
+    for (const b of t.env.D.qa("mat-dialog-container button")) b.addEventListener("click", () => { pressed += 1; });
+    await until(() => t.results.length > 0, 3000);
+    const r = t.results[0];
+    ok(r && r.status === "failed" && /^API enablement required outside the extension: the console asks to enable The Agent Platform API must be enabled to use this page\. in proj-one/.test(r.message) && pressed === 0 && calls === 0,
+      "(api policy) control: a failed object from the dialog step still reports failed with its message, no click", `${JSON.stringify(r)} pressed=${pressed}`);
+    t.stop();
+  }
+  {
+    // check only, a model page with an offered Enable and no dialog: the real handler reports not-enabled, no click; the badge says CHECK ONLY.
+    const t = boot({ run: { runId: "r1", live: false, checkOnly: true } });
+    let clicks = 0; t.env.S.model.enableButton().addEventListener("click", () => { clicks += 1; });
+    let badgeSeen = "";
+    await until(() => { const b = t.badge() || ""; if (/then: /.test(b)) badgeSeen = badgeSeen || b; return t.results.length > 0; }, 3000);
+    const r = t.results[0];
+    ok(r && r.status === "not-enabled" && r.message === "not enabled: the Enable button is offered; nothing was clicked (check only)" && clicks === 0, "check only, an offered Enable through the loop: not-enabled, Enable never clicked", `${JSON.stringify(r)} clicks=${clicks}`);
+    await until(() => /finished/.test(t.badge() || ""), 1000);
+    ok(/^MG Clicker \[DRY RUN · CHECK ONLY\] job 1\/1/.test(t.badge() || ""), "the badge header reads [DRY RUN · CHECK ONLY]", t.badge());
+    ok(/then: read the enabled state, click nothing \(check only\)/.test(badgeSeen), "the model page's plan reads \"read the enabled state, click nothing (check only)\"", badgeSeen);
+    t.stop();
+    // control: a run without checkOnly reads [DRY RUN] and the usual plan.
+    const c = boot({ handler: async () => { await sleep(100); return { status: "dry-run", message: "x" }; } });
+    let seenC = "";
+    await until(() => { const b = c.badge() || ""; if (/then: /.test(b)) seenC = seenC || b; return c.results.length > 0; }, 3000);
+    ok(/^MG Clicker \[DRY RUN\] job 1\/1/.test(seenC) && /then: stop before Enable \(dry run\)/.test(seenC), "control: without checkOnly the badge reads [DRY RUN] and the plan stops before Enable", seenC);
+    c.stop();
+  }
+
   console.log("--- (0.8.0) the badge shows PAUSED while the run is paused between jobs");
   {
     const t = boot({ handler: async () => ({ status: "dry-run", message: "ok" }), moreJobs: [{ projectId: "proj-one", modelSlug: "claude-sonnet-4-6", status: "pending" }] });
@@ -768,6 +840,36 @@ function boot(opts) {
     t.fire({ paused: { newValue: false } });
     await until(() => !/PAUSED/.test(t.badge() || ""), 1500);
     ok(!/PAUSED/.test(t.badge() || "") && /finished, waiting for next job/.test(t.badge() || ""), "resumed: PAUSED is gone from the badge", t.badge());
+    t.stop();
+  }
+
+  console.log("--- the badge's line 1 carries the run's percent, elapsed time and estimate; the summary title the total time");
+  {
+    const now = Date.now();
+    const J = (projectId, status, startedAt, finishedAt, extra) => Object.assign({ projectId, modelSlug: "claude-haiku-4-5", status, phase: null, startedAt: startedAt || null, finishedAt: finishedAt || null, productId: null, agreeClicked: false }, extra);
+    // Job 1 navigated in 30 s, job 2 left out by the guard (finished, not in the mean), job 3 running, job 4 pending: 2/4, 50 %, ~01:00 left (2 jobs left x 30 s).
+    let t = boot({ handler: async () => null, run: { runId: "r1", live: false, startedAt: now - 192000 }, current: { jobIndex: 2, phase: "navigate" },
+      queue: [J("proj-a", "dry-run", now - 192000, now - 162000), J("proj-b", "skipped", now - 162000, now - 162000, { leftOut: "done" }), J("proj-one", "running", now - 5000), J("proj-d", "pending")] });
+    await until(() => / % · /.test(t.badge() || ""), 2000);
+    let line1 = (t.badge() || "").split("\n")[0];
+    ok(/^MG Clicker \[DRY RUN\] job 3\/4 · proj-one · claude-haiku-4-5 · 00:0\d · 50 % · 03:1\d · ~01:00 left$/.test(line1), "line 1: the job counter, then the percent, the run's elapsed time and ~mm:ss left (the mean of the navigated jobs x the jobs left)", line1);
+    ok(/MG Clicker \[DRY RUN\] job 3\/4 · proj-one · claude-haiku-4-5 · 00:0\d/.test(t.badge() || "") && /step: /.test(t.badge() || "") && /then: stop before Enable \(dry run\) · next job: proj-d · claude-haiku-4-5/.test(t.badge() || ""), "control: the existing badge texts (job counter, step line, plan and next job) are unchanged", t.badge());
+    t.state.paused = true;
+    t.fire({ paused: { newValue: true } });
+    await until(() => /· paused$/m.test(t.badge() || ""), 1500);
+    line1 = (t.badge() || "").split("\n")[0];
+    ok(/^MG Clicker \[DRY RUN\] PAUSED job 3\/4 · .* · 50 % · 03:1\d · paused$/.test(line1), "paused: \"paused\" in place of the estimate", line1);
+    t.stop();
+    // Nothing navigated has finished yet: estimating….
+    t = boot({ handler: async () => null, run: { runId: "r1", live: false, startedAt: now - 7000 }, job: { startedAt: now - 7000 }, moreJobs: [J("proj-two", "pending")] });
+    await until(() => / % · /.test(t.badge() || ""), 2000);
+    line1 = (t.badge() || "").split("\n")[0];
+    ok(/^MG Clicker \[DRY RUN\] job 1\/2 · proj-one · claude-haiku-4-5 · 00:0\d · 0 % · 00:0\d · estimating…$/.test(line1), "no navigated job finished yet: \"estimating…\"", line1);
+    t.stop();
+    // The end-of-run summary: the title carries the total time.
+    t = boot({ running: false, current: null, queue: [J("proj-a", "dry-run", now - 760000, now - 400000), J("proj-b", "dry-run", now - 400000, now - 10000)], run: { runId: "r1", live: false, startedAt: now - 770000, finishedAt: now - 10000, reason: "all jobs processed" }, summary: { runId: "r1", tabId: 100, reason: "all jobs processed", ack: false }, handler: async () => null });
+    await until(() => t.summary() !== null, 2000);
+    ok(/^MG Clicker: run all jobs processed · 2 job\(s\) in 12:40\ndone 0 · dry-run 2 · /.test(t.badge() || ""), "the summary title ends with \" in 12:40\" (finishedAt - startedAt), the counts under it", t.badge());
     t.stop();
   }
 

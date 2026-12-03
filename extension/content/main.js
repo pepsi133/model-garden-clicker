@@ -86,7 +86,7 @@
     const s = K.runSummary(st.queue);
     summaryShownFor = runId;
     B.summary({
-      title: `MG Clicker: run ${st.run.reason || "finished"} · ${s.total} job(s)`,
+      title: `MG Clicker: run ${st.run.reason || "finished"} · ${s.total} job(s)${typeof st.run.startedAt === "number" && typeof st.run.finishedAt === "number" ? ` in ${K.formatDuration(st.run.finishedAt - st.run.startedAt)}` : ""}`,
       counts: K.summaryCountsText(s.counts),
       lines: s.lines.map((l) => l.text),
       more: s.more,
@@ -150,6 +150,8 @@
       jobIndex,
       job,
       settings: st.settings,
+      // The run snapshot's "Check only" box: the model handler reads the enabled state and clicks nothing.
+      checkOnly: !!(st.run && st.run.checkOnly === true),
       log: (msg) => log("info", `job ${jobIndex}: ${msg}`),
       mark: (label) => log("info", `job ${jobIndex}: ${label} at +${Date.now() - t0} ms`),
       step: (text) => { B.step(text); mirrorStep(text); },
@@ -182,10 +184,10 @@
   };
 
   /** What the handler of `page` does next, for the badge's "then:" line. */
-  function planFor(page, live, stepByStep) {
-    const ask = stepByStep ? "wait for your Continue, " : "";
+  function planFor(page, live, stepByStep, checkOnly) {
+    const ask = stepByStep ? "wait for your Continue or Skip, " : "";
     switch (page) {
-      case PAGE.MODEL: return "click Enable, then the questionnaire";
+      case PAGE.MODEL: return checkOnly ? "read the enabled state, click nothing (check only)" : live ? `${ask}click Enable (guarded: may enable the model at once), then the questionnaire or the enabled state` : "stop before Enable (dry run)";
       case PAGE.QUESTIONNAIRE: return `fill the form, ${ask}click Next, then the Agreements page`;
       case PAGE.AGREEMENTS: return live ? `tick the terms checkbox, ${ask}click Agree, wait for the success dialog` : `tick the terms checkbox, then ${stepByStep ? "wait for your Next job or Stop" : "stop"} (dry run)`;
       default: return "wait for a known console page";
@@ -196,10 +198,17 @@
     const job = st.queue[jobIndex];
     const nextIndex = st.queue.findIndex((j, i) => i > jobIndex && j.status === STATUS.PENDING);
     const nextJob = nextIndex >= 0 ? { projectId: st.queue[nextIndex].projectId, modelSlug: st.queue[nextIndex].modelSlug } : null;
+    const checkOnly = !!(st.run && st.run.checkOnly === true);
+    // Run progress (MGC.runProgress), computed here so the badge only formats
+    // it; progressAt lets the badge's one-second render advance the elapsed
+    // time between two updates.
+    const now = Date.now();
     return {
-      mode, jobIndex, total: st.queue.length, projectId: job.projectId, modelSlug: job.modelSlug,
-      jobStartedAt: job.startedAt || null, plan: planFor(page, mode === "FULL RUN", st.settings.step_by_step === true), nextJob, note,
-      paused: st.paused === true
+      mode, checkOnly, jobIndex, total: st.queue.length, projectId: job.projectId, modelSlug: job.modelSlug,
+      jobStartedAt: job.startedAt || null, plan: planFor(page, mode === "FULL RUN", st.settings.step_by_step === true, checkOnly), nextJob, note,
+      paused: st.paused === true,
+      progress: K.runProgress(st.queue, st.run, now, st.paused === true),
+      progressAt: st.run && typeof st.run.startedAt === "number" ? now : null
     };
   }
 
@@ -253,13 +262,16 @@
       return;
     }
 
-    // A possible purchase on record: the extension's Agree click, or a
-    // purchase the console reported. Such a job never ends failed (the
+    // A possible purchase on record: the extension's Agree click, a
+    // purchase the console reported, or an Enable click that enabled the
+    // model or may have (enableCommitted). Such a job never ends failed (the
     // purchase may have gone through): on the Agreements page its handler
-    // returns unverified at once (its re-entry check reads both flags);
+    // returns unverified at once (its re-entry check reads the flags); on
+    // the model page with only the Enable flag on record the model
+    // handler judges the page without clicking (its re-entry rule);
     // anywhere else the loop reports it unverified (below).
-    const onRecord = job.agreeClicked === true || job.purchaseObserved === true;
-    const onRecordWords = (j) => (j && j.agreeClicked === true ? "Agree was clicked" : "the console reported a purchase");
+    const onRecord = K.purchaseOnRecord(job);
+    const onRecordWords = K.onRecordWords;
 
     // An extra consent control or a permission error on whatever the tab
     // shows ends the job at once, before anything is clicked (the "Enable
@@ -273,11 +285,25 @@
       return;
     }
 
+    // Check only: the "Enable APIs" dialog is never cleared (its Enable
+    // would enable an API in the project). A visible dialog ends the job
+    // not-enabled, on whatever page; nothing is clicked.
+    if (st.run.checkOnly === true) {
+      const apiDialog = S.dialogs.findApiEnableDialog();
+      if (apiDialog && apiDialog.dialog && D.isVisible(apiDialog.dialog)) {
+        await report(runId, jobIndex, STATUS.NOT_ENABLED, A.CHECK_ONLY_DIALOG_MESSAGE);
+        return;
+      }
+    }
+
     // Pre-action step: a blocking "Enable APIs" modal can sit on any page.
-    try {
+    // A check-only run skips it (above): it never clicks the dialog's Enable.
+    if (st.run.checkOnly !== true) try {
       const dialog = await A.clearBlockingDialog(makeCtx(st, jobIndex));
       if (dialog && typeof dialog === "object") {
-        await report(runId, jobIndex, STATUS.FAILED, dialog.message);
+        // failed (a reappeared dialog, the policy "never", a blocker) or
+        // skipped-by-you (Skip on the policy "ask" panel).
+        await report(runId, jobIndex, dialog.status || STATUS.FAILED, dialog.message);
         return;
       }
       if (dialog === "cleared") {
@@ -311,7 +337,8 @@
     // Agree on record and the tab is not on the Agreements page (a page the
     // flow would act on again, a blocker, another route): unverified, and
     // no handler runs.
-    if (onRecord && page !== PAGE.AGREEMENTS) {
+    const enableOnly = job.agreeClicked !== true && job.purchaseObserved !== true;
+    if (onRecord && page !== PAGE.AGREEMENTS && !(page === PAGE.MODEL && enableOnly)) {
       await report(runId, jobIndex, STATUS.UNVERIFIED, `${onRecordWords(job)} but the tab now shows ${page === PAGE.UNKNOWN ? location.pathname : `the ${page} page`}; no confirmation observed; check manually`);
       return;
     }
@@ -374,7 +401,7 @@
         // the job is unverified, never failed.
         const fresh = await readState();
         const rec = fresh.queue && fresh.queue[jobIndex];
-        if (rec && (rec.agreeClicked === true || rec.purchaseObserved === true)) {
+        if (K.mayHavePurchased(rec, fresh.current)) {
           await report(runId, jobIndex, STATUS.UNVERIFIED, `${onRecordWords(rec)} but ${err.message}; no confirmation observed; check manually`);
         } else {
           await report(runId, jobIndex, STATUS.FAILED, err.message);

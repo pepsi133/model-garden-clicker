@@ -160,12 +160,17 @@
   /**
    * Click an element. Refuses any element whose visible text contains
    * "agree" so that no code path other than clickAgreeGuarded() can reach
-   * the Agree button.
+   * the Agree button, and any element inside the model page's Enable
+   * wrapper (vertex-ai-request-access-button), which only
+   * clickEnableGuarded() clicks, through D.enableClick().
    */
   D.click = function (el) {
     if (!el) throw new Error("click: element is null");
     if (/agree/i.test(el.textContent || "")) {
       throw new ForbiddenClickError('element text contains "agree"; use clickAgreeGuarded()');
+    }
+    if (el.closest && el.closest("vertex-ai-request-access-button")) {
+      throw new ForbiddenClickError("element is the model page's Enable; use clickEnableGuarded()");
     }
     D.scrollIntoView(el);
     dispatchClickSequence(el);
@@ -177,6 +182,20 @@
    */
   D.unguardedClick = function (el) {
     if (!el) throw new Error("unguardedClick: element is null");
+    D.scrollIntoView(el);
+    dispatchClickSequence(el);
+  };
+
+  /**
+   * Click the model page's Enable button. Reserved for clickEnableGuarded()
+   * in content/actions.js: in some projects this click enables the model at
+   * once (no questionnaire), so it is the second guarded click of the
+   * extension. Refuses any element whose trimmed text is not exactly
+   * "Enable". Do not call this from anywhere else.
+   */
+  D.enableClick = function (el) {
+    if (!el) throw new Error("enableClick: element is null");
+    if (D.text(el) !== "Enable") throw new ForbiddenClickError('enableClick: element text is not exactly "Enable"');
     D.scrollIntoView(el);
     dispatchClickSequence(el);
   };

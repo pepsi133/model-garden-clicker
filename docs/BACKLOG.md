@@ -5,44 +5,42 @@ behaviour and what is still undecided. Nothing here is scheduled.
 
 ## Per-project allow and deny lists for API auto-enablement, with a pause-and-confirm mode
 
-**Problem.** When a project lacks the Agent Platform API the console opens an
-"Enable APIs" dialog and the extension clicks that dialog's Enable button so
-the flow can continue. That is an unattended change to the project's service
-configuration. It is harmless in a throwaway project and wrong in a project
-whose API enablement is managed outside the console, typically by Terraform:
-the next `terraform plan` shows drift, or the next apply disables the API
-again and the model silently stops working.
+**Done in 1.0.0.** What shipped: a default API-enablement policy in the
+options page (`enable`, the default and the old behaviour; `ask`; `never`)
+plus per-project overrides, one `project-id: policy` line each. `ask` shows
+a panel in the console tab (Enable the API / Skip / Stop) with the watchdog
+paused; `never`, for a project whose APIs Terraform or another tool manages,
+fails the job at once with "API enablement required outside the extension",
+naming the API, and clicks nothing. Every decision is logged with the
+project, the policy, its source and the API. What was not built: the
+wait, confirm and retry loop of the original idea (the job waiting for the
+user to enable the API, then reloading and retrying). A failed job that
+names the API, and a re-run of the pair once the API is enabled, cover it.
+
+## Recover from a crashed or discarded worker tab (Chrome's Aw, Snap, error code 5)
+
+Parked by the owner on 2026-10-29, for after 1.0.0.
+
+**Problem.** A renderer crash ("Aw, Snap", error code 5) kills the content
+script in the worker tab, so the badge and any step-by-step panel vanish
+with it. The watchdog then ends the job `failed` once the phase budget is
+spent, and during a step-by-step wait the run simply waits until Stop.
+Chrome's Memory Saver can also discard the background worker tab, with the
+same result.
 
 **Intended behaviour.**
-
-- The options page gets a per-project policy: an allow list and a deny list
-  of API names (for example `aiplatform.googleapis.com`) that the extension
-  may or may not enable, plus a default for projects not listed.
-- A third mode, pause-and-confirm, applies when a project is in neither list
-  or when its policy says so: the extension does not click the dialog's
-  Enable button. It marks the job as waiting, shows the dialog text and the
-  API name in the popup, and keeps the worker tab on that page.
-- For a project flagged as managed by Terraform (or any external tool), the
-  extension must never enable the API itself. It flags the job as
-  "API enablement required outside the extension", names the API, and waits.
-  The user enables the API with their own tooling, then confirms in the
-  popup; the extension reloads the page once and retries the job from the
-  model page. A second refusal after the retry fails the job.
-- The deny decision, the wait, the confirmation and the retry are written to
-  the extension log with the project and the API name so a run can be audited
-  afterwards.
+- Create the worker tab with `autoDiscardable: false`.
+- A one-minute liveness ping (an alarm) from the worker to the tab. Two
+  consecutive misses after the job's first minute mean the page died.
+- With a purchase on record the job ends `unverified`. Otherwise the job
+  restarts once from the model page, and the restart is logged. A second
+  death ends the job `failed` with "the page died twice".
+- The alarm is cleared at the end of the run.
 
 **Open points.**
-
-- Where the Terraform flag lives: a manual per-project checkbox in the
-  options page is the minimum; detecting Terraform-managed projects
-  automatically is out of scope for the extension.
-- Whether a waiting job blocks the queue or is skipped and revisited at the
-  end of the run. Blocking is simpler and keeps one worker tab; skipping
-  keeps unattended runs moving.
-- Whether the confirmation should re-check the API state through the
-  console (reload and look for the dialog again) or trust the user's click.
-  Re-checking is safer and costs one page load.
+- Whether to ping during `awaiting_confirmation` (a user may wait there for
+  a long time, and a dead page would otherwise go unnoticed).
+- The miss threshold: two consecutive misses, or another number.
 
 ## Models with extra consent controls on the model page
 
@@ -66,5 +64,6 @@ One line each; none is scheduled.
 - `store/LISTING.md` opens with a re-paste note for the dashboard draft; drop it after the paste.
 - Full run without step-by-step: the console's own Agree activated by the user in the milliseconds between the checkbox tick and the guard is not watched (the listener is attached with step-by-step only), so two activations could land for one purchase; attach the listener in both modes (0.4.0 review, T10).
 - Debloat left from the 0.4.0 review: the popup's `on()`/`setIf()` wrappers (they keep a broken page rendering; a test proves the ids exist), the options page's walkthrough copy and badge sketch, `settle_ms` (a stored setting: removing it changes the options JSON), the `TIMING_KEYS` path mapping (touches every timeout read), and the four walkthrough copies.
-- Release workflow: the strict second pass in `.github/workflows/release.yml` repeats `worker-harness.mjs` and `ui-pages.cjs` but not the `models.json` lint (`extension/test/models-json.cjs`), which runs in the first pass only. Add it to the strict list at the next workflow edit.
+- Full run without step-by-step: the console's own Enable activated by the user in the instant before the Enable guard's click is not watched (the listener is attached with step-by-step only), the same gap as for Agree (T10 above) (0.10.0).
+- The mocked end-to-end test (`extension/test/e2e-mock.mjs`) stops at a questionnaire stub: the questionnaire fill and the Agreements page are proven by the jsdom suites only. A fixture questionnaire and Agreements page would let it run a whole full run (0.10.0).
 - The run-log migration (`common/runlog.js`, v1 to v2) keeps an entry whose `msg` is not a string as an empty line; drop it instead (0.6.1 review, P5). The fake IndexedDB does not abort a versionchange whose handler throws, so an aborted-upgrade test would need the fake to roll back first (0.6.0 review, N10).

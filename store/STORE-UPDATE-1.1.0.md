@@ -21,19 +21,16 @@ list also covers every 1.0.0 change.
       and the other fields are unchanged.
 - [ ] Paste the release notes from `store/RELEASE-NOTES-TO-PASTE.md` (the
       `v1.1.0` block).
-- [ ] Re-shoot `store/screenshots/04-dry-run-agreements.png`. It shows the
-      Agreements page, the stop point of a dry run before 1.1.0. A 1.1.0
-      dry run stops on the model page before Enable. Either capture a full
-      run with step-by-step on, waiting before Agree, or capture the dry
-      run's result on the model page.
-- [ ] Re-shoot `store/screenshots/03-step-by-step-panel.png`: the panel
-      has Continue / Skip / Stop, and it now also waits before Enable.
-- [ ] If the store never received 1.0.0, also re-shoot
-      `01-popup-dry-run.png` (the "Check only" box, the slider switches,
-      the progress line), `02-options.png` (the "API enablement" section)
-      and `05-popup-in-tab.png` (the slider switches, the progress line).
+- [ ] Remove screenshot 04 (`04-dry-run-agreements.png`) from the listing.
+      Its caption says "Dry run: ends on the Agreements page with the box
+      ticked", and a 1.1.0 dry run stops before Enable. No new screenshot
+      is needed.
+- [ ] Keep 01, 02, 03 and 05. Screenshot 03 shows a `[DRY RUN]` badge
+      before Next, which a 1.1.0 dry run no longer reaches, but its caption
+      ("the panel waits for your Continue before Next") is still true.
+      Re-shoot it in a full run only if you want it exact.
 - [ ] README images under `docs/images/` stay unchanged.
-- [ ] Upload the screenshots in numeric order, 1280x800 PNG, no alpha.
+- [ ] The remaining screenshots stay in their order: 01, 02, 03, 05.
 
 ## Privacy tab
 

@@ -86,8 +86,11 @@ the fallback if Developer Tools is unavailable for the account.
     store/screenshots/01-popup-dry-run.png
     store/screenshots/02-options.png
     store/screenshots/03-step-by-step-panel.png
-    store/screenshots/04-dry-run-agreements.png
     store/screenshots/05-popup-in-tab.png
+
+    Since 1.1.0, do not upload 04-dry-run-agreements.png: its caption says
+    that a dry run ends on the Agreements page, and a 1.1.0 dry run stops
+    before Enable. Remove it from the listing.
 
 ### Small promo tile / Marquee promo tile
 

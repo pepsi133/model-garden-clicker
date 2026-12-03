@@ -6,7 +6,7 @@
  *     { runId, startedAt, finishedAt, live, checkOnly, stepByStep, reason,
  *       (checkOnly: the run's "Check only" box; absent in a record older than 1.0.0, read as false)
  *       jobs:      [{ projectId, modelSlug, modelName }],   the job list at Start
- *       results:   [{ projectId, modelSlug, modelName, status, message, startedAt, finishedAt, productId, agreeClicked, agreeClickedByUser }],
+ *       results:   [{ projectId, modelSlug, modelName, status, message, startedAt, finishedAt, productId, agreeClicked, agreeClickedByUser, purchaseObserved, enableClicked, enableClickedByUser, enableCommitted, leftOut, leftOutStatus }] (0.10.0 adds the three enable fields; no DB_VERSION change)
  *       lineCount, byteCount }                               log counters only, no lines
  *   "lines" keyed [runId, seq], one record per log line, with an index
  *     "runId" on the run id:
@@ -50,7 +50,7 @@
   L.DB_VERSION = 2;
 
   /* Result fields copied from a queue entry into the record (nothing else of the job). */
-  L.RESULT_FIELDS = ["projectId", "modelSlug", "modelName", "status", "message", "startedAt", "finishedAt", "productId", "agreeClicked", "agreeClickedByUser", "purchaseObserved", "leftOut", "leftOutStatus"];
+  L.RESULT_FIELDS = ["projectId", "modelSlug", "modelName", "status", "message", "startedAt", "finishedAt", "productId", "agreeClicked", "agreeClickedByUser", "purchaseObserved", "enableClicked", "enableClickedByUser", "enableCommitted", "leftOut", "leftOutStatus"];
 
   function idb() {
     const db = globalThis.indexedDB;

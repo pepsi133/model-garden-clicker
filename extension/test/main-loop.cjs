@@ -95,7 +95,7 @@ function boot(opts) {
     }
   };
   env.K.URL_POLL_MS = 20;
-  env.K.TIMEOUTS.CONFIRM = 300; env.K.TIMEOUTS.AGREEMENTS_READY = 300; env.K.TIMEOUTS.MODEL_READY = opts.modelReady || 300; env.K.TIMEOUTS.NAV = 300;
+  env.K.TIMEOUTS.CONFIRM = 300; env.K.TIMEOUTS.AGREEMENTS_READY = 300; env.K.TIMEOUTS.MODEL_READY = opts.modelReady || 300; env.K.TIMEOUTS.NAV = 300; env.K.TIMEOUTS.ENABLE_CONFIRM = 300;
   if (opts.handler) env.A.handleModelPage = opts.handler;
   if (opts.agreementsHandler) env.A.handleAgreements = opts.agreementsHandler; // before main.js captures the handlers
   if (opts.beforeLoad) opts.beforeLoad(env); // a spy that must see what main.js does at load
@@ -176,12 +176,13 @@ function boot(opts) {
     t.stop();
   }
   {
-    // (ii) the stale model page where job 0 FAILED after its Enable click (the questionnaire never opened):
-    // the handler must not click Enable on this page for job 1.
-    const t = boot({ moreJobs: [pending("proj-one", "claude-sonnet-4-6")] });
+    // (ii) the stale model page where job 0 ended unverified after its Enable click (full run; the questionnaire
+    // never opened and no enabled state showed): the handler must not click Enable on this page for job 1.
+    const t = boot({ live: true, moreJobs: [pending("proj-one", "claude-sonnet-4-6")] });
     let clicks = 0; t.env.S.model.enableButton().addEventListener("click", () => { clicks += 1; });
     await until(() => t.results.length === 1, 3000);
-    ok(clicks === 1 && t.results[0].status === "failed" && /Enable was clicked but the questionnaire did not open/.test(t.results[0].message), "job 0: Enable clicked once, failed (no page change in jsdom)", JSON.stringify(t.results[0]) + " clicks=" + clicks);
+    ok(clicks === 1 && t.results[0].status === "unverified" && /^Enable clicked but neither the questionnaire nor the enabled state appeared/.test(t.results[0].message), "job 0 (full run): Enable clicked once, unverified (no page change in jsdom)", JSON.stringify(t.results[0]) + " clicks=" + clicks);
+    ok(t.updates.some((u) => u.enableClicked === true) && t.updates.some((u) => u.enableCommitted === true) && t.phases.includes("model_enable"), "the click was recorded before it was made, in phase model_enable, and committed at the end of the wait", JSON.stringify(t.updates) + " " + t.phases.join());
     advance(t);
     await sleep(1000);
     ok(clicks === 1 && t.results.length === 1, "job 1 (same project) in phase navigate: Enable is not clicked again for it, no result", `clicks=${clicks} ${JSON.stringify(t.results)}`);
@@ -519,7 +520,7 @@ function boot(opts) {
     const badge = t.badge() || "";
     ok(/MG Clicker \[DRY RUN\] job 1\/2 · proj-one · claude-haiku-4-5 · 00:0\d/.test(badge), "badge line 1: mode, job N of M, project, model, elapsed", badge);
     ok(/step: waiting for a thing that never comes · \d s \/ 0 s/.test(badge), "badge line 2: the current step with elapsed / timeout, rendered the instant the wait started", badge);
-    ok(/then: click Enable, then the questionnaire · next job: proj-two · claude-opus-4-6/.test(badge), "badge line 3: the plan and the next job", badge);
+    ok(/then: stop before Enable \(dry run\) · next job: proj-two · claude-opus-4-6/.test(badge), "badge line 3: the plan and the next job", badge);
     ok(t.updates.some((u) => u.step === "waiting for a thing that never comes"), "the wait was mirrored into the job record as its step", JSON.stringify(t.updates));
     await until(() => t.updates.some((u) => u.step === "doing the thing"), 1000);
     ok(t.updates.some((u) => u.step === "doing the thing"), "a named action is mirrored too", JSON.stringify(t.updates));
@@ -823,7 +824,7 @@ function boot(opts) {
     const c = boot({ handler: async () => { await sleep(100); return { status: "dry-run", message: "x" }; } });
     let seenC = "";
     await until(() => { const b = c.badge() || ""; if (/then: /.test(b)) seenC = seenC || b; return c.results.length > 0; }, 3000);
-    ok(/^MG Clicker \[DRY RUN\] job 1\/1/.test(seenC) && /then: click Enable, then the questionnaire/.test(seenC), "control: without checkOnly the badge reads [DRY RUN] and the plan clicks Enable", seenC);
+    ok(/^MG Clicker \[DRY RUN\] job 1\/1/.test(seenC) && /then: stop before Enable \(dry run\)/.test(seenC), "control: without checkOnly the badge reads [DRY RUN] and the plan stops before Enable", seenC);
     c.stop();
   }
 
@@ -852,7 +853,7 @@ function boot(opts) {
     await until(() => / % · /.test(t.badge() || ""), 2000);
     let line1 = (t.badge() || "").split("\n")[0];
     ok(/^MG Clicker \[DRY RUN\] job 3\/4 · proj-one · claude-haiku-4-5 · 00:0\d · 50 % · 03:1\d · ~01:00 left$/.test(line1), "line 1: the job counter, then the percent, the run's elapsed time and ~mm:ss left (the mean of the navigated jobs x the jobs left)", line1);
-    ok(/MG Clicker \[DRY RUN\] job 3\/4 · proj-one · claude-haiku-4-5 · 00:0\d/.test(t.badge() || "") && /step: /.test(t.badge() || "") && /then: click Enable, then the questionnaire · next job: proj-d · claude-haiku-4-5/.test(t.badge() || ""), "control: the existing badge texts (job counter, step line, plan and next job) are unchanged", t.badge());
+    ok(/MG Clicker \[DRY RUN\] job 3\/4 · proj-one · claude-haiku-4-5 · 00:0\d/.test(t.badge() || "") && /step: /.test(t.badge() || "") && /then: stop before Enable \(dry run\) · next job: proj-d · claude-haiku-4-5/.test(t.badge() || ""), "control: the existing badge texts (job counter, step line, plan and next job) are unchanged", t.badge());
     t.state.paused = true;
     t.fire({ paused: { newValue: true } });
     await until(() => /· paused$/m.test(t.badge() || ""), 1500);

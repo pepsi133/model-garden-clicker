@@ -195,17 +195,20 @@ Where things live when the change is not a locator:
 | A timing (a page that renders slower) | the defaults in `extension/common/constants.js` and the table in `extension/README.md` |
 
 `run.sh` checks that `unguardedClick()` and `agreeButton()` are consumed
-only inside `clickAgreeGuarded()`. Do not add a second path to the Agree
-button while repairing a selector.
+only inside `clickAgreeGuarded()`, and that `D.enableClick()` is defined
+once and called once, inside `clickEnableGuarded()`. Do not add a second
+path to the Agree button or to the model page's Enable button while
+repairing a selector.
 
 ### The Agree guard
 
 `run.sh` also prints the md5 of the body of `clickAgreeGuarded()` in
 `extension/content/actions.js` (the lines from
-`A.clickAgreeGuarded = async function` to the closing `  };`) on every run,
-and says whether it matches this baseline:
+`A.clickAgreeGuarded = async function` to the closing `  };`) on every run.
+Since 1.1.0 a mismatch fails the run. `run.sh` reads each baseline by its
+own label:
 
-- guard md5 baseline: `cb9355fd64564c8cca121beccd4d42fc` (0.7.0, unchanged in 0.8.0, unchanged in 0.9.0 and 1.0.0)
+- agree guard md5 baseline: `cb9355fd64564c8cca121beccd4d42fc` (0.7.0, unchanged in 0.8.0, 0.9.0, 1.0.0 and 1.1.0)
 
 To compute it by hand:
 
@@ -218,6 +221,34 @@ statement changed (the dialog-open refusal message is now built by
 `dialogNamed()`), a cosmetic edit. Any edit to the guard is named in its
 commit message, and the new md5 is recorded here in the same commit.
 
+### The Enable guard (1.1.0)
+
+In some projects the model page's Enable click enables the model at once,
+with no questionnaire and no Agreements page (Phase 0 run 1,
+`docs/scoping/04-enable-without-form.md`). So that click has its own guard,
+`clickEnableGuarded()` in `extension/content/actions.js`. It is the only
+caller of `D.enableClick()`, and `D.click()` refuses any element inside
+`vertex-ai-request-access-button`. A dry run never reaches it. The guard
+records `enableClicked` on the job before the click; a model page that finds
+the record never clicks again.
+
+- enable guard md5 baseline: `d8a4af9516b05038ca9db165859853c5` (1.1.0)
+
+To compute it by hand:
+
+```sh
+awk '/A.clickEnableGuarded = async function/,/^  };/' extension/content/actions.js | md5sum
+```
+
+If the console changes what the Enable click does, look at these places:
+
+| What changed | Where |
+|---|---|
+| The success snackbar text ("The model is enabled successfully.") | `S.model.enableSuccessSnackbar()` in `extension/content/selectors.js` |
+| The Studio link text ("Open in studio") or its wrapper | `S.model.isAlreadyEnabled()`; `python/mgclick/flow.py` |
+| A new refusal shape after Enable | `S.agreements.failureDialogs()` (shared with Agree); the job reports `Enable refused by the console:` |
+| The wait after the click is too short | `enable_confirm_ms` in the options page, Advanced (default 90 s) |
+
 ## 5. Run the offline suite against the new dumps
 
 ```sh
@@ -226,7 +257,10 @@ sh extension/test/run.sh
 ```
 
 `run.sh` runs `node --check` on every extension file, greps the Agree
-guard, then runs ten test files. The first, `models-json.cjs`, lints
+and Enable guards (and fails on a guard md5 that differs from its
+baseline), then runs thirteen test files. `e2e-mock.mjs`, the last, loads
+the extension into Playwright's Chromium against local fixture pages; it
+skips where Playwright, Chromium or openssl is missing. The first, `models-json.cjs`, lints
 `extension/models.json` without jsdom. The page tests build a jsdom window from
 `page.html` of a recorded run, restore the values from `forms.json`, load
 the content scripts into it and call the selectors and handlers. Every

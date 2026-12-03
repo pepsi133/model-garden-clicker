@@ -114,8 +114,10 @@ def handle_api_dialog(driver, run_dir: Path, step: str, reload_once: bool = True
 
 
 def model_enabled_state(driver) -> bool:
-    """The post-purchase model page: "Open in Agent Studio" replaces "Enable"."""
-    return (form.find_button_by_text(driver, "Open in Agent Studio", exact=True) is not None
+    """The enabled model page: "Open in studio" (since November 2026) or
+    "Open in Agent Studio" (October 2026) replaces "Enable"."""
+    return (form.find_button_by_text(driver, "Open in studio", exact=True) is not None
+            or form.find_button_by_text(driver, "Open in Agent Studio", exact=True) is not None
             or form.find_button_by_text(driver, "Enabled", exact=True) is not None
             or form.page_text_contains(driver, "already enabled"))
 

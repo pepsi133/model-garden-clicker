@@ -545,7 +545,7 @@ def main() -> int:
         if args.i_approve_agree:
             print("AGREE WAS CLICKED BECAUSE --i-approve-agree WAS GIVEN. SEE 06/07/08 DUMPS.")
         else:
-            print("THE AGREE BUTTON WAS NOT CLICKED. THE MODEL HAS NOT BEEN ENABLED.")
+            print("THE AGREE BUTTON WAS NOT CLICKED. In some projects the Enable click alone enables the model: check the model page.")
         print("REVIEW THE PAGE IN THE BROWSER; IT CLOSES IN %d SECONDS." % flow.LOOK_SECONDS)
         print("=" * 72)
         time.sleep(flow.LOOK_SECONDS)

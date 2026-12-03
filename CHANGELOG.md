@@ -6,7 +6,77 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-[Unreleased]: https://github.com/pepsi133/model-garden-clicker/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/pepsi133/model-garden-clicker/compare/v1.1.0...HEAD
+
+## [1.1.0] - 2026-12-03
+
+Merges the 1.0.0 line with the work on models that enable with no
+questionnaire (prepared as 0.10.0, never released).
+
+### Changed
+- **A dry run stops before Enable.** In some projects the model page's
+  Enable click alone enables the model: no questionnaire, no Agreements
+  page. A dry run now opens each model page and ends `dry-run` there
+  ("dry run: stopped before Enable"), or `skipped` when the model is
+  already enabled. It no longer fills the questionnaire. To check the
+  filled form, run the first full run with step-by-step on and look at the
+  panel before Next.
+- **The Enable click is guarded like Agree.** In a full run it goes through
+  one function, `clickEnableGuarded()`, which re-reads the run, the mode,
+  the job, the page's project and model, open dialogs and blockers right
+  before the click, and records the click on the job first. A model page
+  that finds the click on record never clicks again.
+- With step-by-step on, a full run also waits for your Continue before
+  Enable, with Continue, Skip and Stop. A click on the console's own
+  Enable is seen and judged instead.
+- The full-run confirmation and the mode banner say that in some projects
+  the Enable click enables the model at once.
+- The "already enabled" check accepts the console's new link text "Open in
+  studio" as well as "Open in Agent Studio".
+- A stored watchdog that does not exceed the longest phase budget is
+  raised for the run and logged once, instead of ending a job early.
+- The offline suite fails when a guard's md5 differs from its baseline in
+  `docs/MAINTENANCE.md` (it only printed the difference before). The
+  release workflow's strict pass now includes the `models.json` lint.
+
+### Added
+- A full-run job that the Enable click enabled ends `done`: "enabled: Enable
+  clicked and the enabled state seen on the model page (no questionnaire)".
+  The job waits up to `enable_confirm_ms` (new timing key, default 90 s,
+  10-600 s) after the click for the questionnaire, the enabled state or the
+  console's success snackbar. A refusal dialog ends it `failed` ("Enable
+  refused by the console: ..."). Anything unclear ends it `unverified`, and
+  later runs leave that pair out, as after an Agree click.
+- Job fields `enableClicked`, `enableClickedByUser` and `enableCommitted`,
+  kept in the run records. A Stop, the watchdog or a reload while the job
+  waits after its Enable click ends it `unverified`.
+- Tests: `enable-no-form.cjs` (the Enable flow on fixtures from Phase 0
+  run 1), `compat.cjs` (0.9.0 settings, run logs and job records), and
+  `e2e-mock.mjs` (the unpacked extension in Chromium against local
+  fixture pages, driven from the real popup).
+
+### Compatibility
+- No new permission, no new job status, settings file still `schema: 1`,
+  run-log database still version 2. A 0.9.0 settings file imports with no
+  notice; a 1.1.0 file imports into 0.9.0 with one notice
+  (`timing.enable_confirm_ms`).
+- A release ZIP loaded next to, or instead of, the store install has its own
+  storage: settings move through Export and Import only; the run logs and
+  the purchased-pairs memory do not. Before a full run there, tick only
+  pairs that are not done yet.
+- The popup's model selection is cleared once after the update, as after
+  every update.
+
+### Security
+- 0.9.0 and 1.0.0 dry runs click Enable (a 1.0.0 check-only run does not). In a project where that click enables the
+  model, a 0.9.0 or 1.0.0 dry run enables it and reports `failed` ("the
+  questionnaire did not open"). Do not run 0.9.0 or 1.0.0 dry runs on such
+  projects; update to 1.1.0.
+- `python/scripts/recon.py` and `gallery_recon.py` click Enable too; the
+  Python README now warns about it, and their closing line no longer
+  claims that the model was not enabled.
+
+[1.1.0]: https://github.com/pepsi133/model-garden-clicker/releases/tag/v1.1.0
 
 ## [1.0.0] - 2026-10-29
 

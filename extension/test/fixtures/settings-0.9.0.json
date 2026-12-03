@@ -1,0 +1,44 @@
+{
+  "app": "model-garden-clicker",
+  "schema": 1,
+  "exported": "2026-11-30T12:00:00.000Z",
+  "settings": {
+    "business_name": "Example Ltd",
+    "business_website": "https://example.com",
+    "contact_email": "ops@example.com",
+    "headquarters": "Poland",
+    "industry": "Technology",
+    "intended_users": "Internal employees",
+    "use_cases": "Internal tools",
+    "aup_additional_requirements": "no",
+    "aup_details": "",
+    "step_by_step": true,
+    "inside_joke": false
+  },
+  "popup": {
+    "projects": [
+      "proj-one",
+      "proj-two"
+    ],
+    "models": [
+      "claude-haiku-4-5",
+      "claude-sonnet-4-6"
+    ],
+    "extra": ""
+  },
+  "timing": {
+    "model_ready_ms": 60000,
+    "api_dialog_close_ms": 120000,
+    "form_ready_ms": 30000,
+    "form_valid_ms": 3000,
+    "next_button_ms": 10000,
+    "nav_ms": 45000,
+    "agreements_ready_ms": 45000,
+    "confirm_ms": 30000,
+    "agree_grace_ms": 15000,
+    "poll_ms": 250,
+    "settle_ms": 0,
+    "watchdog_min": 12
+  },
+  "runs_keep": 40
+}

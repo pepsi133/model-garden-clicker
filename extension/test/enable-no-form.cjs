@@ -91,7 +91,9 @@ function noForm(env, o) {
     const result = await env.A.handleModelPage(ctx);
     ok(result === null && clicks.n === 1, "the flow continues (null) after one click", JSON.stringify(result));
     ok(ctx.state.queue[0].enableClicked === true && ctx.state.queue[0].enableCommitted !== true, "enableClicked recorded, enableCommitted not", JSON.stringify(ctx.state.queue[0]));
-    ok(ctx.phases.join() === "model,model_enable", "phases: model, then model_enable for the guarded click and its wait", ctx.phases.join());
+    ok(ctx.phases.join() === "model,model_enable,questionnaire", "phases: model, model_enable for the guarded click and its wait, then questionnaire at once on the route change (1.1.0: an \"Enable APIs\" dialog that stays open is no longer judged as a pending Enable)", ctx.phases.join());
+    ok(ctx.state.current.phase === "questionnaire", "the current phase is questionnaire when the handler returns");
+    ok(env.K.enablePending(ctx.state.queue[0], ctx.state.current) === false, "the click is not pending once the route reached the questionnaire");
     ok(ctx.marks.includes("left the model page"), "the route change is marked", ctx.marks.join(" | "));
     env.win.close();
   }
@@ -206,12 +208,17 @@ function noForm(env, o) {
     let env = envFor({ html: enabledPage });
     let ctx = liveCtx(env, { job: { enableClicked: true } });
     let result = await env.A.handleModelPage(ctx);
+    ok(ctx.phases[0] === "model_enable" && !ctx.phases.includes("model"), "re-entry: judged in phase model_enable from the start (1.1.0: a Stop during the judgement counts the click as pending)", ctx.phases.join());
     ok(result && result.status === "done" && /^enabled: Enable was clicked earlier for this job and the enabled state is now seen/.test(result.message) && ctx.state.queue[0].enableCommitted === true, "enabled page: done (not skipped), enableCommitted recorded", JSON.stringify(result));
     env.win.close();
     env = envFor();
     const clicks = armEnable(env);
     ctx = liveCtx(env, { job: { enableClicked: true } });
+    let pendingSeen = null;
+    const realSet = ctx.setPhase;
+    ctx.setPhase = async (p, a) => { const r = await realSet(p, a); if (pendingSeen === null) pendingSeen = env.K.enablePending(ctx.state.queue[0], ctx.state.current); return r; };
     result = await env.A.handleModelPage(ctx);
+    ok(pendingSeen === true, "re-entry: while it is judged, K.enablePending is true (a Stop now would end it unverified)", String(pendingSeen));
     ok(clicks.n === 0 && result && result.status === "unverified" && /^Enable was already clicked for this job but the model page shows the Enable button again; the click may have enabled the model; check manually$/.test(result.message), "Enable visible: unverified, no click", JSON.stringify(result));
     env.win.close();
     env = envFor({ html: '<!doctype html><html><body><div role="main"></div></body></html>' });

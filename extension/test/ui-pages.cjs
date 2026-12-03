@@ -951,7 +951,7 @@ function setSelect(p, name, value) {
     ok(p.document.getElementById("full-run-warning").hidden === true, "the red full-run note is hidden while the box is ticked");
     ok(form.elements.step_by_step && form.elements.step_by_step.type === "checkbox" && form.elements.step_by_step.checked === false, "the step-by-step box exists and is unticked by default");
     const sbs = form.elements.step_by_step.closest("label").nextElementSibling;
-    ok(/fills each page and then waits for you/.test(sbs.textContent) && /Continue, Skip and Stop before Enable, before Next and before Agree \(Skip ends the job without clicking and the run moves on\)/.test(sbs.textContent) && /A dry run stops before Enable and shows no panel/.test(sbs.textContent) && /click the console's own button yourself/.test(sbs.textContent), "the step-by-step explanation names the panel, Continue/Skip/Stop, Enable, Next, Agree, the dry run and the user's own click", sbs.textContent);
+    ok(/fills each page and then waits for you/.test(sbs.textContent) && /Continue, Skip and Stop before Enable, before Next and before Agree \(Skip ends the job without clicking and the run moves on\)/.test(sbs.textContent) && /A dry run stops before Enable and shows no confirmation panel \(only the "ask" policy for the "Enable APIs" dialog can still show its panel\)/.test(sbs.textContent) && /click the console's own button yourself/.test(sbs.textContent), "the step-by-step explanation names the panel, Continue/Skip/Stop, Enable, Next, Agree, the dry run and the user's own click", sbs.textContent);
     let r = await submit(p);
     ok(!r.error && store.settings.live_mode === false && store.settings.step_by_step === false && confirms === 0, "Save with the box ticked stores live_mode=false, step_by_step=false, no confirm()", JSON.stringify([store.settings.live_mode, store.settings.step_by_step]));
     form.elements.dry_run.checked = false; form.elements.dry_run.dispatchEvent(new p.win.Event("change", { bubbles: true }));
@@ -1019,7 +1019,7 @@ function setSelect(p, name, value) {
     const popupCssText = fs.readFileSync(path.join(E.EXT, "popup/popup.css"), "utf8");
     ok(/header \.step-toggle \.icon\s*\{[^}]*color:\s*var\(--mgc-accent-dark\)/.test(popupCssText) && warningSvg.classList.contains("icon") && doc.getElementById("icon-snail").classList.contains("icon"),
       "both icons take the same colour (currentColor from the .icon rule: the dark accent), as the dog did");
-    ok(/^fast mode: step-by-step confirmation is off/.test(stepBtn.title) && !/kubardy/.test(stepBtn.title) && /runs each job through without pausing: no Continue before Next, and in a full run no Continue before Enable or Agree/.test(stepBtn.title) && /Click for slow mode/.test(stepBtn.title), "its title explains that fast mode runs without pauses, and the switch (no \"kubardy\" text)", stepBtn.title);
+    ok(/^fast mode: step-by-step confirmation is off/.test(stepBtn.title) && !/kubardy/.test(stepBtn.title) && /runs each job through without pausing: in a full run no Continue before Enable, Next or Agree/.test(stepBtn.title) && /Click for slow mode/.test(stepBtn.title), "its title explains that fast mode runs without pauses, and the switch (no \"kubardy\" text)", stepBtn.title);
     ok(!doc.querySelector('header img[src*="icon-master"]') && doc.querySelectorAll("header svg").length === 2 && !/<img[^>]*icon-(snail|warning|dog)/.test(fs.readFileSync(path.join(E.EXT, "popup/popup.html"), "utf8")), "both icons are inline SVG, no external assets");
 
     mode.click(); await tick();

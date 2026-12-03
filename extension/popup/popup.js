@@ -101,8 +101,8 @@
     setIf("icon-warning", (el) => { el.style.display = on ? "none" : ""; });
     const lock = running ? " A run is in progress: stop it before changing this." : "";
     btn.title = on
-      ? `slow mode: step-by-step confirmation is on. The extension fills each page and waits for your Continue before Next and, in a full run, before Enable and before Agree. Click for ${offName} (no pauses).${lock}`
-      : `${offName}: step-by-step confirmation is off. The extension runs each job through without pausing: no Continue before Next, and in a full run no Continue before Enable or Agree. Click for slow mode (a Continue before Next, Enable and Agree).${lock}`;
+      ? `slow mode: step-by-step confirmation is on. In a full run the extension waits for your Continue before Enable, Next and Agree; a dry run stops before Enable. Click for ${offName} (no pauses).${lock}`
+      : `${offName}: step-by-step confirmation is off. The extension runs each job through without pausing: in a full run no Continue before Enable, Next or Agree. Click for slow mode (a Continue before Enable, Next and Agree in a full run).${lock}`;
   }
 
   /* ---------------------------------------------------------- models.json */

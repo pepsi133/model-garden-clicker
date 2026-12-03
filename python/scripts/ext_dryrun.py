@@ -779,6 +779,9 @@ def main() -> int:
         ok = check_error_lines(st) and ok
         if args.step_by_step:
             ok = check_step_log(lines, run.get("runId")) and ok
+            if not any((j or {}).get("status") == "dry-run" for j in (st.get("queue") or [])):
+                print("FAIL --step-by-step needs at least one job that ends dry-run: with only skipped jobs the no-panel check proves nothing")
+                ok = False
         driver.switch_to.window(popup)
         for shot in screenshot_pages(driver, ext_id, out_dir):
             log(f"screenshot {shot}")

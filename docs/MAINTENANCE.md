@@ -315,9 +315,8 @@ python/.venv/bin/python python/scripts/ext_dryrun.py --projects <project-id> --m
 Flags from `ext_dryrun.py --help`: `--projects` (required, comma-separated),
 `--models` (default `claude-haiku-4-5`), `--expect PROJECT=STATUS` (pins
 `dry-run` or `skipped` for a project; repeatable), `--step-by-step` (ticks
-the step-by-step box; the script presses Continue before Next and Next job
-on the dry-run end panel with trusted clicks and checks the log for the
-panel lines), `--timeout-min` (default 8), `--chrome-major` (the Chrome for
+the step-by-step box and checks that a 1.1.0 dry run still shows no
+confirmation panel; it needs at least one job that ends `dry-run`), `--timeout-min` (default 8), `--chrome-major` (the Chrome for
 Testing version for attempt b), `--attempts` (default `ab`), `--profile`,
 `--config`, `--out`, `--download-dir` (where the Runs page's downloaded
 log lands; default `<out>/downloads/`).
@@ -339,9 +338,9 @@ What you see at the end:
 
 ```text
 job  project                          model              status      message
-1    <project-id>                     claude-haiku-4-5   dry-run     dry run: stopped on the Agreements page with the checkbox ticked; Agree was not clicked
+1    <project-id>                     claude-haiku-4-5   dry-run     dry run: stopped before Enable; in some projects the Enable click enables the model, so a dry run never clicks it
 
-PASS <project-id>/claude-haiku-4-5: expected status 'dry-run' with 'checkbox ticked' in the message; got 'dry-run' - '...'
+PASS <project-id>/claude-haiku-4-5: expected status 'dry-run' with 'stopped before Enable' in the message; got 'dry-run' - '...'
 
 evidence: python/recon/ext-<timestamp>
 ```

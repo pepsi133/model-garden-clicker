@@ -197,18 +197,17 @@ fills the extension's options page from `config.local.json` with the DRY
 RUN box ticked (verified in `chrome.storage` before and after Start), starts
 a run from the popup page and polls the results for up to `--timeout-min`
 (default 8). With `--step-by-step` the extension's step-by-step box is
-ticked too and the script presses the panel's buttons with real (trusted)
-Selenium clicks: Continue before Next, and Next job on the dry-run end
-panel of the Agreements page; it never presses anything before Agree (a dry
-run never asks; being asked makes it stop the run) and checks the run's log
-for the panel and click lines afterwards.
+ticked too, and the script checks that the dry run still shows no
+confirmation panel (since 1.1.0 a dry run stops before Enable). It needs at
+least one job that ends `dry-run` for that check. An "ask" API-enablement
+policy in the profile shows a panel and makes the script stop the run.
 Screenshots of the worker tab per phase and at the end of each job
 (`-final.png` is the last frame seen while the job was running, `-after.png`
 the first frame after its result; a screenshot blocks while the console is
 still painting, so slow poll iterations are logged), the extension log
 (`extension-log.txt`) and `results.json` land in
-`python/recon/ext-<timestamp>/`. Every job must end `dry-run` (the terms
-checkbox ticked, Agree not clicked) or `skipped` (already enabled);
+`python/recon/ext-<timestamp>/`. Every job must end `dry-run` (stopped
+before Enable, nothing clicked on the model page) or `skipped` (already enabled);
 `--expect PROJECT=STATUS` pins the status for a project. Then the script
 opens the extension's Runs page in the same session at a 900 x 700
 viewport (`runs-900x700.png`): the run just finished must be listed first

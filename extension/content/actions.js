@@ -671,6 +671,10 @@
     }
     if (outcome.left) {
       ctx.mark("left the model page");
+      // The questionnaire route commits nothing yet (K.enablePending): leave
+      // phase model_enable at once, so an "Enable APIs" dialog that stays
+      // open across the route change is not judged as a pending Enable.
+      if (S.detectPage() === PAGE.QUESTIONNAIRE) await ctx.setPhase(PHASE.QUESTIONNAIRE);
       return null;
     }
     if (outcome.failure) {
@@ -716,10 +720,16 @@
     if (!urlSlug || urlSlug !== ctx.job.modelSlug) {
       throw new D.FatalError(`model page is for "${urlSlug || "no model"}", not the job's "${ctx.job.modelSlug}"`);
     }
-    await ctx.setPhase(PHASE.MODEL);
     const before = await ctx.refresh();
     const record = before && before.queue && before.queue[ctx.jobIndex];
-    if ((record && record.enableClicked === true) || enableClicks.has(`${ctx.runId}|${ctx.jobIndex}`)) return judgeEnableOnRecord(ctx);
+    if ((record && record.enableClicked === true) || enableClicks.has(`${ctx.runId}|${ctx.jobIndex}`)) {
+      // The click is on record and its outcome unknown: judge it in phase
+      // model_enable, so a Stop, a closed tab or the watchdog during the
+      // judgement counts the click as pending (unverified, remembered).
+      await ctx.setPhase(PHASE.MODEL_ENABLE);
+      return judgeEnableOnRecord(ctx);
+    }
+    await ctx.setPhase(PHASE.MODEL);
 
     const found = await waitForModelState(ctx);
     if (found.result) return found.result;

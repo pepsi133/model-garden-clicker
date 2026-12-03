@@ -28,9 +28,16 @@ questionnaire (prepared as 0.10.0, never released).
   that finds the click on record never clicks again.
 - With step-by-step on, a full run also waits before Enable, with
   Continue, Skip and Stop. A click on the console's own Enable is seen and
-  judged instead. A dry run no longer pauses at all: the 1.0.0 dry-run
-  panels (Continue before Next, Next job on the Agreements page) are not
-  reached, because the dry run ends before Enable.
+  judged instead. A dry run no longer pauses for step-by-step: the 1.0.0
+  dry-run panels (Continue before Next, Next job on the Agreements page)
+  are not reached, because the dry run ends before Enable. Only the "ask"
+  API-enablement policy can still show its panel in a dry run.
+- A model page that finds the job's Enable click on record (a reload, a
+  new document) judges it in phase `model_enable`, so a Stop during that
+  judgement ends the job `unverified` and remembers the pair. When the
+  click leads to the questionnaire, the phase changes to `questionnaire`
+  at once, so an "Enable APIs" dialog that stays open across the route
+  change is not judged as a pending Enable.
 - A Stop or a closed tab while the "ask" API-enablement panel waits after
   the Enable click ends the job `unverified` and remembers the pair, as a
   Stop during the wait after the click does.

@@ -23,7 +23,9 @@
  * Step-by-step confirmation (settings.step_by_step): after the questionnaire
  * is filled and valid, and after the terms checkbox is ticked on the
  * Agreements page, awaitConfirmation() turns the badge into a panel with
- * Continue and Stop and waits. Only a click or keyboard activation the
+ * Continue, Skip and Stop and waits (Skip ends the job without clicking
+ * Next or Agree and the run moves to the next job; it takes any click, like
+ * Stop, because it clicks nothing). Only a click or keyboard activation the
  * browser marks as trusted (event.isTrusted) on Continue counts; it is
  * recorded per job and step, the Agree guard requires a fresh one, and
  * the record is forgotten once its click was made or the step is asked
@@ -53,6 +55,8 @@
   const T = K.TIMEOUTS;
   const A = {};
   const DRY_RUN_MESSAGE = "dry run: stopped on the Agreements page with the checkbox ticked; Agree was not clicked";
+  const SKIP_NEXT_MESSAGE = "skipped by you before Next: the model was not enabled (Enable opened the questionnaire); the form was filled and left, Next was not clicked";
+  const SKIP_AGREE_MESSAGE = "skipped by you before Agree: the terms checkbox was ticked and left; Agree was not clicked, nothing was purchased";
 
   /* -------------------------------------------------------- step-by-step */
 
@@ -91,7 +95,7 @@
   }
 
   /**
-   * Show the confirmation panel for `step` ("next" | "agree" | "next-job")
+   * Show the confirmation panel for `step` ("next" | "agree" | "next-job" | "api-enable")
    * and wait. Resolves:
    *   "continue"  after a trusted click on the primary button (recorded
    *               first for the guard);
@@ -99,6 +103,9 @@
    *               console's own button (the caller passes the check);
    *   "stop"      when opts.stopEndsJob is true and Stop was clicked (the
    *               caller ends the job and asks the worker to stop after);
+   *   "skip"      when opts.skipEndsJob is true and Skip was clicked (the
+   *               caller ends the job as skipped-by-you without clicking
+   *               and the run moves to the next job);
    *   a { status, message } result when opts.outcome() returns one (the
    *               console settled the step by itself), or when the "Enable
    *               APIs" dialog came back for this job while waiting.
@@ -116,7 +123,14 @@
    *
    * opts: summary, title, continueLabel (default "Continue"),
    * continueAction (data-action, default "continue"), proceedText (log
-   * wording after the click), userActed, outcome, stopEndsJob. The caller
+   * wording after the click), userActed, outcome, stopEndsJob, skipEndsJob
+   * (true adds a Skip button between Continue and Stop; Skip takes any
+   * click, like Stop, because it clicks nothing and can only end the job;
+   * userActed() is still checked first, so the user's own console click in
+   * the same poll wins over a Skip), apiDialogIsTheStep (true when the
+   * "Enable APIs" dialog is the step being asked, step "api-enable": that
+   * dialog is neither cleared nor disables the primary button; any other
+   * dialog still disables it). The caller
    * sets the awaiting_confirmation phase around this call (that pauses the
    * worker's watchdog) and the page's phase again after it.
    */
@@ -126,17 +140,29 @@
     const continueLabel = o.continueLabel || "Continue";
     const continueAction = o.continueAction || "continue";
     const userActed = () => typeof o.userActed === "function" && !!o.userActed();
+    // The console dialogs that disable the primary button: every visible
+    // one, except the "Enable APIs" dialog when it is the step being asked
+    // (apiDialogIsTheStep).
+    const blockingDialogs = () => {
+      const open = S.dialogs.visible();
+      if (o.apiDialogIsTheStep !== true || !open.length) return open;
+      const api = S.dialogs.findApiEnableDialog();
+      return api && api.dialog ? open.filter((d) => d.dialog !== api.dialog) : open;
+    };
     let decision = null;
     const buttons = [{
       label: continueLabel, action: continueAction, primary: true,
       onClick: (ev) => {
         if (userActed()) { ctx.log(`ignored ${continueLabel}: you already activated the console's ${label} yourself`); return; }
-        const open = S.dialogs.visible();
+        const open = blockingDialogs();
         if (open.length) { ctx.log(`ignored ${continueLabel} while a console dialog is open: ${dialogNamed(open[0])}`); return; }
         if (!A.recordContinue(ctx.runId, ctx.jobIndex, step, ev)) { ctx.log(`ignored an untrusted ${continueLabel} click before ${label}`); return; }
         decision = "continue";
       }
     }];
+    if (o.skipEndsJob === true) {
+      buttons.push({ label: "Skip", action: "skip", onClick: () => { decision = "skip"; } });
+    }
     buttons.push({
       label: "Stop", action: "stop",
       onClick: () => {
@@ -168,9 +194,9 @@
           ctx.log(`${blocked.message}; the job ends here`);
           return blocked;
         }
-        const open = S.dialogs.visible();
+        const open = blockingDialogs();
         if (open.length) {
-          const api = S.dialogs.findApiEnableDialog();
+          const api = o.apiDialogIsTheStep === true ? null : S.dialogs.findApiEnableDialog();
           if (api && api.dialog && D.isVisible(api.dialog)) {
             ctx.log('"Enable APIs" dialog opened while waiting for your confirmation; clearing it');
             const r = await A.clearBlockingDialog(ctx);
@@ -202,6 +228,10 @@
         if (decision === "stop") {
           ctx.log("Stop clicked on the panel; the job ends here and the run stops");
           return "stop";
+        }
+        if (decision === "skip") {
+          ctx.log(`Skip clicked on the panel; the job ends here as ${STATUS.SKIPPED_BY_USER} and the run moves on; ${label} was not clicked`);
+          return "skip";
         }
         if (Date.now() - lastCheck >= 1000) {
           // Storage once a second: a Stop (panel or popup) or a replaced run ends the wait.
@@ -291,6 +321,18 @@
    * enabling the API did not take. The "seen" memory lives in the content
    * script (a reload would lose it, but nothing here reloads).
    *
+   * Before any click the project's API-enablement policy decides
+   * (MGC.apiEnablePolicyFor with ctx.settings and the job's project, logged
+   * with its source and the API the dialog names): "enable" clicks as
+   * described here; "never" ends the job failed, naming the API, with no
+   * click; "ask" shows a panel (Enable the API / Skip / Stop, step
+   * api-enable, whatever the step-by-step setting) and clicks only after a
+   * trusted click on Enable the API; Skip ends the job skipped-by-you with
+   * no click; the dialog closing by itself (your own Enable or Cancel in
+   * the console) returns "cleared". Every caller (the page loop's
+   * pre-action step, the model handler, the confirmation wait) goes through
+   * here, so each honours the policy. A check-only run never calls it.
+   *
    * Returns "none" (no dialog), "cleared", or a { status, message } result
    * that ends the job. The Enable click goes through D.click(), which
    * refuses anything containing "agree", and the button text is matched
@@ -298,13 +340,91 @@
    */
   const apiDialogSeen = new Set(); // "runId|jobIndex"
 
+  /** A check-only run's result for a visible "Enable APIs" dialog (main.js's pre-action step and the model handler). */
+  A.CHECK_ONLY_DIALOG_MESSAGE = 'not enabled: the console asks to enable the Agent Platform API first ("Enable APIs" dialog); nothing was clicked (check only)';
+
+  /** What the dialog asks to enable: its body text (160 characters at most), else its title, else the Agent Platform API. */
+  function apiNameOf(found) {
+    const text = String((found && found.text) || "").trim();
+    if (text) return text.slice(0, 160);
+    const title = String((found && found.title) || "").trim();
+    return title ? title.slice(0, 160) : "the Agent Platform API";
+  }
+
+  /**
+   * The "ask" policy: the panel (step api-enable) over the visible dialog.
+   * Returns "continue" (a trusted click on Enable the API), "cleared" (the
+   * dialog closed by itself or by your own Enable or Cancel in the
+   * console), or a { status, message } result that ends the job (Skip, or
+   * a blocker seen during the wait). Stop rejects with StoppedError. The
+   * phase is awaiting_confirmation(api-enable) during the wait (the
+   * watchdog pauses) and the earlier one after it.
+   */
+  async function askApiEnable(ctx, project, api) {
+    const before = typeof ctx.refresh === "function" ? await ctx.refresh() : null;
+    const cur = before && before.current ? before.current : null;
+    const prevPhase = cur ? cur.phase : null;
+    const prevAwaiting = cur ? cur.awaiting : null;
+    if (typeof ctx.setPhase === "function") await ctx.setPhase(PHASE.AWAITING_CONFIRMATION, K.CONFIRM_STEP.API_ENABLE);
+    const dialogGone = () => {
+      const d = S.dialogs.findApiEnableDialog();
+      return !d || !d.dialog || !D.isVisible(d.dialog);
+    };
+    const how = await A.awaitConfirmation(ctx, K.CONFIRM_STEP.API_ENABLE, {
+      title: "The console asks to enable an API",
+      summary: `The console asks to enable ${api} in ${project}. Enable the API clicks the dialog's Enable button, which changes the project's service configuration. Skip ends this job without clicking and the run moves on. Stop ends the run.`,
+      continueLabel: "Enable the API",
+      continueAction: "api-enable",
+      proceedText: `clicking Enable in the "Enable APIs" dialog for ${project}`,
+      userActed: dialogGone,
+      skipEndsJob: true,
+      apiDialogIsTheStep: true
+    });
+    if (typeof ctx.setPhase === "function") {
+      // Back to the earlier phase: inside another wait that is the same
+      // awaiting step again (its watchdog stays paused); before any page
+      // phase was set (none or navigate) the model page's.
+      if (prevPhase === PHASE.AWAITING_CONFIRMATION) await ctx.setPhase(PHASE.AWAITING_CONFIRMATION, prevAwaiting);
+      else if (!prevPhase || prevPhase === PHASE.NAVIGATE) await ctx.setPhase(PHASE.MODEL);
+      else await ctx.setPhase(prevPhase);
+    }
+    return how;
+  }
+
   A.clearBlockingDialog = async function (ctx) {
-    const found = S.dialogs.findApiEnableDialog();
+    let found = S.dialogs.findApiEnableDialog();
     if (!found || !found.dialog || !D.isVisible(found.dialog)) return "none";
 
     const key = `${ctx.runId}|${ctx.jobIndex}`;
     if (apiDialogSeen.has(key)) {
       return { status: STATUS.FAILED, message: '"Enable APIs" dialog reappeared after its Enable was clicked; giving up on this job' };
+    }
+    // The project's API-enablement policy (options page): enable, ask or never.
+    const project = (ctx.job && ctx.job.projectId) || "(unknown project)";
+    const { policy, source } = K.apiEnablePolicyFor(ctx.settings, ctx.job && ctx.job.projectId);
+    const api = apiNameOf(found);
+    ctx.log(`API policy for ${project}: ${policy} (${source}); the console asks to enable ${api}`);
+    if (policy === "never") {
+      return { status: STATUS.FAILED, message: `API enablement required outside the extension: the console asks to enable ${api} in ${project} and this project's policy is never, so the dialog's Enable was not clicked; enable the API with your own tooling, then run the pair again` };
+    }
+    if (policy === "ask") {
+      const how = await askApiEnable(ctx, project, api);
+      if (how && typeof how === "object") return how; // a blocker ended the wait
+      if (how === "skip") {
+        return { status: STATUS.SKIPPED_BY_USER, message: `skipped by you at the "Enable APIs" dialog for ${project}: nothing was clicked` };
+      }
+      if (how === "user") {
+        ctx.log('the "Enable APIs" dialog is no longer visible (you clicked Enable or Cancel in the console yourself); nothing was clicked; checking the page again');
+        return "cleared";
+      }
+      // "continue": the dialog may have re-rendered during the wait.
+      found = S.dialogs.findApiEnableDialog();
+      if (!found || !found.dialog || !D.isVisible(found.dialog)) {
+        A.clearContinue(ctx.runId, ctx.jobIndex, K.CONFIRM_STEP.API_ENABLE);
+        ctx.log('the "Enable APIs" dialog closed as you confirmed; nothing was clicked; checking the page again');
+        return "cleared";
+      }
+      ctx.log(`you confirmed the API enablement: clicking Enable in the "Enable APIs" dialog for ${project}`);
     }
     const btn = found.enableButton;
     if (!btn || D.text(btn) !== "Enable") {
@@ -316,6 +436,7 @@
     // model handler and the step-by-step panel's wait).
     A.assertNoBlocker();
     apiDialogSeen.add(key);
+    if (policy === "ask") A.clearContinue(ctx.runId, ctx.jobIndex, K.CONFIRM_STEP.API_ENABLE); // the confirmation is used by this click
     D.click(btn);
     ctx.log('"Enable APIs" dialog: clicked Enable, waiting for it to close');
     // The close wait can last api_dialog_close_ms (120 s by default); a Stop
@@ -357,6 +478,11 @@
    * Before any of that the URL's model slug must be the job's: a document
    * that is still on another model's page (the finished job's, before the
    * worker's navigation lands) is never judged or clicked for this job.
+   *
+   * Check only (ctx.checkOnly, the run snapshot's box, a dry run): the same
+   * detection, then the job ends without a click: the enabled state is
+   * skipped "(check only)", an offered Enable button or a visible "Enable
+   * APIs" dialog is not-enabled. The dialog is never cleared.
    */
   A.handleModelPage = async function (ctx) {
     const urlSlug = S.urlModelSlug();
@@ -398,6 +524,9 @@
         }
         throw err;
       }
+      if (seen.dialog && ctx.checkOnly === true) {
+        return { status: STATUS.NOT_ENABLED, message: A.CHECK_ONLY_DIALOG_MESSAGE };
+      }
       if (seen.dialog) {
         // The dialog opened while this handler was waiting; clear it here
         // instead of waiting for the next tick's pre-action step.
@@ -410,7 +539,11 @@
     if (!found) throw new Error('"Enable APIs" dialog kept the model page busy');
     if (found.enabled) {
       ctx.mark("model page shows the enabled state");
-      return { status: STATUS.SKIPPED, message: "skipped: already enabled" };
+      return { status: STATUS.SKIPPED, message: ctx.checkOnly === true ? "skipped: already enabled (check only)" : "skipped: already enabled" };
+    }
+    if (ctx.checkOnly === true) {
+      ctx.mark("model page offers the Enable button (check only: not clicked)");
+      return { status: STATUS.NOT_ENABLED, message: "not enabled: the Enable button is offered; nothing was clicked (check only)" };
     }
     await ctx.assertMayAct();
     A.assertNoBlocker();
@@ -545,12 +678,14 @@
     if (s.step_by_step === true) {
       await ctx.setPhase(PHASE.AWAITING_CONFIRMATION, K.CONFIRM_STEP.NEXT);
       const how = await A.awaitConfirmation(ctx, K.CONFIRM_STEP.NEXT, {
-        summary: `The questionnaire for ${ctx.job.modelSlug} in ${ctx.job.projectId} is filled and valid. Continue clicks Next, which submits the request-access form and opens the Agreements page. Stop ends the run.`,
-        userActed: () => S.detectPage() !== PAGE.QUESTIONNAIRE
+        summary: `The questionnaire for ${ctx.job.modelSlug} in ${ctx.job.projectId} is filled and valid. Continue clicks Next, which submits the request-access form and opens the Agreements page. Skip ends this job without clicking Next and the run moves to the next job. Stop ends the run.`,
+        userActed: () => S.detectPage() !== PAGE.QUESTIONNAIRE,
+        skipEndsJob: true
       });
       await ctx.setPhase(PHASE.QUESTIONNAIRE);
       if (how && typeof how === "object") return how; // the wait ended the job (a blocker, or the "Enable APIs" dialog came back)
       if (how === "user") { ctx.mark("left the questionnaire (Next clicked by you)"); return null; }
+      if (how === "skip") return { status: STATUS.SKIPPED_BY_USER, message: SKIP_NEXT_MESSAGE };
       await ctx.assertMayAct();
     }
     // The node is looked up again: the page may have re-rendered during the wait.
@@ -765,8 +900,9 @@
         for (let ask = 0; ; ask++) {
           await ctx.setPhase(PHASE.AWAITING_CONFIRMATION, K.CONFIRM_STEP.AGREE);
           const how = await A.awaitConfirmation(ctx, K.CONFIRM_STEP.AGREE, {
-            summary: `FULL RUN: Continue clicks Agree, which accepts the terms and purchases ${job.modelName || job.modelSlug} for ${job.projectId}; the project is billed for its use. Stop ends the run. Click one or the other, not the console's Agree as well.`,
+            summary: `FULL RUN: Continue clicks Agree, which accepts the terms and purchases ${job.modelName || job.modelSlug} for ${job.projectId}; the project is billed for its use. Skip ends this job without clicking Agree (nothing is purchased) and the run moves to the next job. Stop ends the run. Click one of them, not the console's Agree as well.`,
             userActed: () => userAgree !== null,
+            skipEndsJob: true,
             outcome: () => observedPurchase(ctx, dialogsBefore, "waiting for your Continue and no Agree activation by you was seen")
           });
           await ctx.setPhase(PHASE.AGREEMENTS);
@@ -774,6 +910,13 @@
           if (how === "user") {
             byUser = true;
             break;
+          }
+          // Skip ends the job without clicking; but when the user's own
+          // Agree was seen in the same instant, its outcome is judged
+          // instead of the skip (the click happened).
+          if (how === "skip") {
+            if (userAgree !== null) { byUser = true; break; }
+            return { status: STATUS.SKIPPED_BY_USER, message: SKIP_AGREE_MESSAGE };
           }
           await ctx.assertMayAct();
           // The user's own Agree comes first: once it was seen, its outcome

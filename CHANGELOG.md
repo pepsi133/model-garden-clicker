@@ -6,7 +6,102 @@ and the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-[Unreleased]: https://github.com/pepsi133/model-garden-clicker/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/pepsi133/model-garden-clicker/compare/v1.0.0...HEAD
+
+## [1.0.0] - 2026-10-29
+
+The first stable release: every feature of the 0.x line plus the items below; the Agree guard is unchanged since 0.7.0.
+
+### Added
+- Deep links in the GitLab inventory. `ci/gitlab/poc/mg_inventory.py`
+  writes `deep-links.md` next to `projects.txt`: one link per pending
+  project with its pending models, then chunked links for all pending
+  projects, at most 200 projects and 16,384 characters per link, in the
+  format described in `docs/scoping/README.md`. The extension id comes from
+  `--extension-id` or `MGC_EXTENSION_ID` (default: the store id). The
+  manual `enable:handoff` job prints the file.
+- A Skip button in the step-by-step panel. The panel before Next and
+  before Agree now offers Continue / Skip / Stop. Skip ends the job as
+  `skipped-by-you` without clicking anything, and the run moves to the next
+  job. A later run attempts the pair again, unlike `skipped`. The dry-run
+  panel keeps Next job / Stop. The new status shows in the results table,
+  the counts, the run log and the Runs page. A result with a purchase on
+  record that ends skipped-by-you is `unverified`.
+- A "Check only" box in the popup, under the include-done box. It is a
+  per-run choice like include-done: each Start spends it. The worker opens
+  each model page and the extension reads the enabled state, then ends the
+  job without clicking anything: `skipped` (already enabled, "(check
+  only)") or the new status `not-enabled` (the Enable button is offered, or
+  the "Enable APIs" dialog shows). The dialog's Enable is never clicked in
+  such a run. FULL RUN refuses the box, in the popup and in the worker. The
+  popup's status line, the summary and the badge read `[DRY RUN · CHECK
+  ONLY]`; the Runs page and the downloaded log say `check only`. The new
+  status shows in the results table, the counts, the run log and the Runs
+  page. A later run attempts a `not-enabled` pair again; a `skipped` pair
+  stays left out.
+- `scripts/models/fetch_models.py --write PATH` writes the candidate
+  `models.json`: the API gives the slugs, `launchStage` and `apiOrder`, the
+  hand-set fields of the file win, a new slug takes its date from the
+  Google per-model page (else `"dateSource": "undated"` and `firstSeen`),
+  and a slug that left the API stays with `deprecated: true`. It refuses an
+  empty or unauthorised listing (exit 2, nothing written), names undated GA
+  slugs (exit 1 unless `--allow-undated`), and writes a byte-stable
+  canonical file. New flags: `--check`, `--no-scrape`, `--allow-undated`,
+  `--max-undated-days` and `--summary-md`. `models.json` is now in that
+  canonical form (same data), and the lint accepts `dateSource` and
+  `firstSeen`.
+- A weekly workflow, `.github/workflows/models-refresh.yml` (Monday 06:17
+  UTC, and on demand). It authenticates through Workload Identity
+  Federation (repository variables `GCP_WIF_PROVIDER`, `GCP_SA_EMAIL`,
+  `GCP_QUOTA_PROJECT`; no stored key), regenerates `models.json`, runs the
+  lint, and opens or updates one pull request from the branch
+  `models-refresh`. It never merges and never tags. It is skipped until the
+  variables are set, and it fails when a GA entry stays undated for more
+  than 30 days.
+- A per-project policy for the console's "Enable APIs" dialog. The options
+  page has a new "API enablement" section above Advanced: a default policy
+  (`enable`, the default and the behaviour so far; `ask`; `never`) and
+  per-project overrides, one `project-id: policy` line each, matched
+  without regard to case. With `ask` a panel in the console tab offers
+  Enable the API / Skip / Stop, whatever the step-by-step setting: Skip
+  ends the job `skipped-by-you` with nothing clicked, the watchdog pauses
+  meanwhile, and the popup's status reads `Enable the API`. With `never`
+  (a project whose APIs Terraform or another tool manages) the job fails
+  at once with `API enablement required outside the extension`, naming the
+  API, and nothing is clicked. Every decision is logged with the project,
+  the policy, its source and the API. Save refuses an overrides line that
+  is not a valid project ID with one of the three policies, naming the
+  line; Export and Import carry both keys. A check-only run still clicks
+  nothing.
+- Run progress in the popup and the badge. Under the popup's status line a
+  progress line with a thin bar reads `3/12 jobs · 25 % · elapsed 03:12 ·
+  ~09:30 left`, refreshed every second while a run is active; the badge's
+  first line gains `· 25 % · 03:12 · ~09:30 left`. The estimate is the mean
+  duration of the jobs finished so far times the jobs left; jobs the
+  cross-run guard left out count as finished but not in the mean. It reads
+  `estimating…` until the first job has finished and `paused` while
+  paused. The end-of-run summary, in the popup and the badge, gives the
+  total time (`... 14 job(s) in 12:40`). `MGC.runProgress`,
+  `MGC.formatDuration` and `MGC.progressText` are pure helpers with node
+  checks in `extension/test/progress.cjs`.
+
+### Changed
+- Deep links accept up to 200 projects (was 23) and 16,384 characters (was
+  4,096). The model cap stays 13.
+- The settings import has a separate 8,192-character cap for the joined
+  project and model lists (`MGC.CONFIG_LIST_MAX`). The 2,000-character cap
+  stays for every other text.
+- `scripts/deep-link/` follows the new limits.
+- The popup header's mode and step-by-step controls are now two slider
+  switches (DRY RUN / FULL RUN, slow / fast mode) with the same
+  confirmation and lock: switching to FULL RUN still asks first, and both
+  are refused with a message (and dimmed) while a run is active.
+- The implemented scoping documents (01 latest models, 03 deep links, 04
+  check-only run) were removed. `docs/scoping/README.md` indexes them with
+  the git commands to read their last text and keeps the deep-link
+  threat-model summary.
+
+[1.0.0]: https://github.com/pepsi133/model-garden-clicker/releases/tag/v1.0.0
 
 ## [0.9.0] - 2026-10-13
 

@@ -786,7 +786,7 @@ function setSelect(p, name, value) {
     ok(doc.documentElement.className === "tab", "the summary block test runs in the tab layout (popup.html?tab=1)");
     const box = doc.getElementById("summary");
     ok(box && box.hidden === false && box.closest(".scroll") && box.compareDocumentPosition(doc.getElementById("results")) & 4, "the summary block is visible, at the top of the results region, above the table");
-    ok(/^Run all jobs processed: 14 job\(s\)$/.test(doc.querySelector("#summary .title").textContent) && doc.querySelector("#summary .counts").textContent === "done 0 · dry-run 13 · skipped 0 · failed 1 · unverified 0 · stopped 0", "title with the reason and the job count; the six counts", doc.querySelector("#summary .counts").textContent);
+    ok(/^Run all jobs processed: 14 job\(s\)$/.test(doc.querySelector("#summary .title").textContent) && doc.querySelector("#summary .counts").textContent === "done 0 · dry-run 13 · skipped 0 · skipped-by-you 0 · not-enabled 0 · failed 1 · unverified 0 · stopped 0", "title with the reason and the job count; the eight counts", doc.querySelector("#summary .counts").textContent);
     const lines = Array.from(doc.querySelectorAll("#summary .line")).map((l) => l.textContent);
     ok(lines.length === 12 && doc.querySelector("#summary .more").textContent === "and 2 more", "twelve per-job lines, then \"and 2 more\"", `${lines.length} ${doc.querySelector("#summary .more") && doc.querySelector("#summary .more").textContent}`);
     const cut = lines[0].split(" · ").slice(3).join(" · ");
@@ -817,6 +817,62 @@ function setSelect(p, name, value) {
     p2.win.close();
   }
 
+  console.log("--- popup: the progress line (bar, N/T jobs, percent, elapsed, estimate) and the summary's total time");
+  {
+    const T0 = 1700000000000;
+    const J = (status, startedAt, finishedAt, extra) => Object.assign({ projectId: "proj-one", modelSlug: "claude-haiku-4-5", status, startedAt: startedAt === undefined ? null : startedAt, finishedAt: finishedAt === undefined ? null : finishedAt }, extra);
+    const store = { settings: Object.assign({}, FULL) };
+    const p = await loadPage("popup/popup.html", store, POPUP_SCRIPTS);
+    const doc = p.document;
+    const prog = doc.getElementById("progress");
+    const text = () => doc.querySelector("#progress .text").textContent;
+    const width = () => doc.querySelector("#progress .bar > .fill").style.width;
+    ok(prog && prog.hidden === true && prog.previousElementSibling === doc.getElementById("status") && text() === "", "idle (no run): the #progress line sits right under the status and is hidden", prog && prog.outerHTML);
+    let now = T0 + 45000;
+    p.win.Date.now = () => now;
+    const intervals = [], cleared = [];
+    const realSet = p.win.setInterval.bind(p.win), realClear = p.win.clearInterval.bind(p.win);
+    p.win.setInterval = (fn, ms) => { const id = realSet(fn, ms); intervals.push({ id, ms }); return id; };
+    p.win.clearInterval = (id) => { cleared.push(id); return realClear(id); };
+    // A run: one guard-left-out job (finished, not in the mean) and nothing navigated finished yet: estimating.
+    Object.assign(store, { running: true, run: { runId: "rp", live: false, startedAt: T0, finishedAt: null }, current: { jobIndex: 1, phase: "model" },
+      queue: [J("skipped", T0, T0, { leftOut: "done" }), J("running", T0 + 1000), J("pending"), J("pending")] });
+    p.win.chrome.__fire({ running: { newValue: true } }); await tick();
+    ok(prog.hidden === false && text() === "1/4 jobs · 25 % · elapsed 00:45 · estimating…", "a run, no navigated job finished yet: \"N/T jobs · P %\", elapsed, \"estimating…\" (the guard-left-out job counts as finished)", text());
+    ok(width() === "25%", "the bar's width equals the percent", width());
+    ok(intervals.length === 1 && intervals[0].ms === 1000, "a run is active: one one-second interval refreshes the line", JSON.stringify(intervals));
+    // One navigated job of 30 s finished: two left -> ~01:00 left.
+    store.queue[1] = J("dry-run", T0 + 1000, T0 + 31000); store.queue[2] = J("running", T0 + 31000); store.current = { jobIndex: 2, phase: "model" };
+    p.win.chrome.__fire({ queue: { newValue: store.queue } }); await tick();
+    ok(text() === "2/4 jobs · 50 % · elapsed 00:45 · ~01:00 left" && width() === "50%", "after a navigated job of 30 s: 2/4 jobs · 50 %, elapsed, ~01:00 left (the mean x the jobs left), the bar at 50%", `${text()} ${width()}`);
+    ok(intervals.length === 1, "control: a render while running starts no second interval", JSON.stringify(intervals));
+    // The interval alone moves the elapsed time (no storage change).
+    now = T0 + 75000;
+    await new Promise((r) => setTimeout(r, 1100));
+    ok(text() === "2/4 jobs · 50 % · elapsed 01:15 · ~01:00 left", "one second later the interval recomputed the line from the last state: elapsed 01:15", text());
+    store.paused = true;
+    p.win.chrome.__fire({ paused: { newValue: true } }); await tick();
+    ok(text() === "2/4 jobs · 50 % · elapsed 01:15 · paused", "while KEYS.PAUSED: \"paused\" instead of the estimate", text());
+    store.paused = false;
+    p.win.chrome.__fire({ paused: { newValue: false } }); await tick();
+    ok(/~01:00 left$/.test(text()), "control: resumed, the estimate is back", text());
+    // The run ends: the summary shows the finished run with its total time, the line reads finished (no estimate), the interval is cleared.
+    store.queue[2] = J("dry-run", T0 + 31000, T0 + 61000); store.queue[3] = J("dry-run", T0 + 61000, T0 + 91000);
+    Object.assign(store, { running: false, current: null, run: { runId: "rp", live: false, startedAt: T0, finishedAt: T0 + 760000, reason: "all jobs processed" }, summary_ack: { runId: "rp", tabId: 1, reason: "all jobs processed", ack: false } });
+    p.win.chrome.__fire({ running: { newValue: false } }); await tick();
+    ok(prog.hidden === false && text() === "4/4 jobs · 100 % · elapsed 12:40" && width() === "100%", "finished (summary shown): 4/4 jobs · 100 % · elapsed 12:40, no estimate, the bar full", `${text()} ${width()}`);
+    ok(cleared.includes(intervals[0].id), "the run ended: the interval is cleared", JSON.stringify(cleared));
+    ok(doc.querySelector("#summary .title").textContent === "Run all jobs processed: 4 job(s) in 12:40", "the summary title ends with \" in mm:ss\" (finishedAt - startedAt)", doc.querySelector("#summary .title").textContent);
+    store.summary_ack.ack = true;
+    p.win.chrome.__fire({ summary_ack: { newValue: store.summary_ack } }); await tick();
+    ok(prog.hidden === true && /^idle; last run/.test(doc.getElementById("status").textContent), "control: the summary acknowledged, idle again: the progress line is hidden", doc.getElementById("status").textContent);
+    p.win.close();
+    // An hour-long run spells h:mm:ss in the title; a run without startedAt on record gets no time (the older summary tests cover that spelling).
+    const p2 = await loadPage("popup/popup.html", { settings: Object.assign({}, FULL), running: false, run: { runId: "rh", live: false, startedAt: T0, finishedAt: T0 + 3723000, reason: "stopped by user" }, queue: [J("stopped", T0, T0 + 5000)], summary_ack: { runId: "rh", ack: false } }, POPUP_SCRIPTS);
+    ok(p2.document.querySelector("#summary .title").textContent === "Run stopped by user: 1 job(s) in 1:02:03", "a run of 1 h 2 min 3 s: \" in 1:02:03\"", p2.document.querySelector("#summary .title").textContent);
+    p2.win.close();
+  }
+
   console.log("--- no code focuses a tab or a window, opens the popup, or raises a notification");
   {
     const shipped = ["background/service-worker.js", "popup/popup.js", "options/options.js", "content/main.js", "content/actions.js", "content/badge.js", "content/selectors.js", "content/dom.js", "common/constants.js"].map((f) => fs.readFileSync(path.join(E.EXT, f), "utf8")).join("\n");
@@ -840,7 +896,7 @@ function setSelect(p, name, value) {
     const calls = [...new Set(Array.from(shipped.matchAll(/chrome\.tabs\.([a-zA-Z]+)/g)).map((m) => m[1]))].sort();
     ok(JSON.stringify(calls) === JSON.stringify(["create", "get", "onRemoved", "update"]), "the chrome.tabs calls in the shipped code are create, get, onRemoved and update, none of which needs the tabs permission", calls.join(","));
     ok(!/tab\.url|tabs\.query|tabs\.onUpdated/.test(shipped), "no code reads a tab's url or queries tabs (which the tabs permission would be needed for on non-console tabs)");
-    ok(manifest.version === "0.9.0", "the manifest version is 0.9.0", manifest.version);
+    ok(manifest.version === "1.0.0", "the manifest version is 1.0.0", manifest.version);
     ok(JSON.stringify(manifest.permissions) === JSON.stringify(["storage", "alarms"]) && !/"downloads"|"unlimitedStorage"|"notifications"|"tabs"/.test(JSON.stringify(manifest.permissions)), "0.8.0 and 0.9.0 added no permission (Pause, export and import, the latest link included): still exactly storage and alarms (no downloads, unlimitedStorage, notifications or tabs)", JSON.stringify(manifest.permissions));
     ok(!("web_accessible_resources" in manifest), "runs.html is an extension page opened by its extension URL: no web_accessible_resources");
     // Chrome Web Store limits: the 0.3.0 upload was rejected for a 136-character description (limit 132).
@@ -894,7 +950,7 @@ function setSelect(p, name, value) {
     ok(p.document.getElementById("full-run-warning").hidden === true, "the red full-run note is hidden while the box is ticked");
     ok(form.elements.step_by_step && form.elements.step_by_step.type === "checkbox" && form.elements.step_by_step.checked === false, "the step-by-step box exists and is unticked by default");
     const sbs = form.elements.step_by_step.closest("label").nextElementSibling;
-    ok(/fills each page and then waits for you/.test(sbs.textContent) && /Continue and Stop before Next and before Agree/.test(sbs.textContent) && /click the console's own button yourself/.test(sbs.textContent), "the step-by-step explanation names the panel, Continue/Stop, Next, Agree and the user's own click", sbs.textContent);
+    ok(/fills each page and then waits for you/.test(sbs.textContent) && /Continue, Skip and Stop before Next and before Agree \(Skip ends the job without clicking and the run moves on\)/.test(sbs.textContent) && /click the console's own button yourself/.test(sbs.textContent), "the step-by-step explanation names the panel, Continue/Stop, Next, Agree and the user's own click", sbs.textContent);
     let r = await submit(p);
     ok(!r.error && store.settings.live_mode === false && store.settings.step_by_step === false && confirms === 0, "Save with the box ticked stores live_mode=false, step_by_step=false, no confirm()", JSON.stringify([store.settings.live_mode, store.settings.step_by_step]));
     form.elements.dry_run.checked = false; form.elements.dry_run.dispatchEvent(new p.win.Event("change", { bubbles: true }));
@@ -937,8 +993,23 @@ function setSelect(p, name, value) {
     const stepBtn = doc.getElementById("step-toggle");
     const shown = (id) => doc.getElementById(id).style.display !== "none";
     let confirms = []; p.win.confirm = (msg) => { confirms.push(msg); return true; };
-    ok(mode.tagName === "BUTTON" && mode.type === "button" && mode.getAttribute("aria-pressed") === "false" && /Click to switch to FULL RUN/.test(mode.title), "the MODE banner is a button with aria-pressed false and a title that explains the switch", mode.title);
-    ok(stepBtn && stepBtn.tagName === "BUTTON" && stepBtn.closest("header") && stepBtn.getAttribute("aria-pressed") === "false" && doc.getElementById("step-toggle-label").textContent === "fast mode", 'the step-by-step button sits in the header, aria-pressed false, labelled "fast mode" while step-by-step is off (inside joke off, the default)', stepBtn && stepBtn.textContent.trim());
+    ok(mode.tagName === "BUTTON" && mode.type === "button" && mode.getAttribute("role") === "switch" && mode.getAttribute("aria-checked") === "false" && !mode.hasAttribute("aria-pressed") && /Click to switch to FULL RUN/.test(mode.title), "the MODE control is a button with role=switch, aria-checked false and a title that explains the switch", mode.title);
+    ok(stepBtn && stepBtn.tagName === "BUTTON" && stepBtn.closest("header") && stepBtn.getAttribute("role") === "switch" && stepBtn.getAttribute("aria-checked") === "true" && !stepBtn.hasAttribute("aria-pressed") && doc.getElementById("step-toggle-label").textContent === "fast mode", 'the step-by-step switch sits in the header, aria-checked true (on = fast mode), labelled "fast mode" while step-by-step is off (inside joke off, the default)', stepBtn && stepBtn.textContent.trim());
+    {
+      const knobOf = (el) => { const t = el.firstElementChild; return t && t.tagName === "SPAN" && t.classList.contains("track") && t.getAttribute("aria-hidden") === "true" && t.children.length === 1 && t.firstElementChild.classList.contains("knob") && t.textContent === ""; };
+      ok(knobOf(mode) && knobOf(stepBtn) && stepBtn.querySelector(".track ~ #step-toggle-label"), "both switches start with an aria-hidden .track > .knob (no text), followed by the label", `${mode.innerHTML.slice(0, 80)} | ${stepBtn.firstElementChild && stepBtn.firstElementChild.outerHTML}`);
+      ok(mode.textContent === "MODE: DRY RUN" && mode.className === "mode dry" && !mode.classList.contains("locked") && !stepBtn.classList.contains("locked") && mode.disabled === false && stepBtn.disabled === false, "with no run: #mode.textContent is exactly MODE: DRY RUN, no .locked class on either switch, neither disabled", `${JSON.stringify(mode.textContent)} ${mode.className} / ${stepBtn.className}`);
+      const swCss = fs.readFileSync(path.join(E.EXT, "popup/popup.css"), "utf8");
+      ok(/header #mode \.track, header #step-toggle \.track\s*\{[^}]*width:\s*34px;[^}]*height:\s*18px;[^}]*border-radius:\s*9px;[^}]*transition:\s*background-color 150ms/.test(swCss)
+        && /\.knob\s*\{[^}]*width:\s*14px;[^}]*height:\s*14px;[^}]*border-radius:\s*50%;[^}]*transition:\s*transform 150ms/.test(swCss)
+        && /\[aria-checked="true"\] \.knob\s*\{\s*transform:\s*translateX\(16px\)/.test(swCss)
+        && /header #mode\[aria-checked="true"\] \.track\s*\{\s*background:\s*var\(--mgc-warn\)/.test(swCss)
+        && /header #step-toggle\[aria-checked="true"\] \.track\s*\{\s*background:\s*var\(--mgc-accent\)/.test(swCss)
+        && /header #mode\.live\s*\{\s*color:\s*var\(--mgc-warn\)/.test(swCss)
+        && /header #mode\.locked, header #step-toggle\.locked\s*\{\s*opacity:\s*0\.5;\s*cursor:\s*default/.test(swCss)
+        && /header #mode:focus-visible, header #step-toggle:focus-visible\s*\{[^}]*outline:/.test(swCss),
+        "popup.css: 34 x 18 px track (9 px radius), 14 px round knob sliding 16 px when aria-checked is true, 150 ms; red track and red label for FULL RUN, accent track for fast mode; .locked has the disabled look; a focus-visible ring");
+    }
     ok(shown("icon-warning") && !shown("icon-snail") && doc.querySelector("#icon-warning path") && doc.getElementById("icon-warning").getAttribute("aria-hidden") === "true", "the warning-sign SVG is displayed and the snail SVG is not (display style, not the hidden attribute: it does not apply to inline SVG)");
     const warningSvg = doc.getElementById("icon-warning");
     const triangle = warningSvg.querySelector("path");
@@ -952,18 +1023,18 @@ function setSelect(p, name, value) {
 
     mode.click(); await tick();
     ok(confirms.length === 1 && /Switch to FULL RUN\?/.test(confirms[0]) && /clicks Agree and makes Marketplace purchases that bill the project/.test(confirms[0]), "clicking the banner in DRY RUN asks for a confirmation that names the purchases", confirms[0]);
-    ok(store.settings.live_mode === true && mode.textContent === "MODE: FULL RUN" && mode.className === "mode live" && mode.getAttribute("aria-pressed") === "true" && /Click to switch to DRY RUN/.test(mode.title), "confirmed: live_mode written true, banner MODE: FULL RUN in red, aria-pressed true", `${store.settings.live_mode} ${mode.textContent}`);
+    ok(store.settings.live_mode === true && mode.textContent === "MODE: FULL RUN" && mode.className === "mode live" && mode.getAttribute("aria-checked") === "true" && /Click to switch to DRY RUN/.test(mode.title), "confirmed: live_mode written true, banner MODE: FULL RUN in red, aria-checked true", `${store.settings.live_mode} ${mode.textContent}`);
     ok(store.settings.business_name === "b" && store.settings.use_cases === "x", "the other settings survived the write (merged, not replaced)");
     mode.click(); await tick();
-    ok(confirms.length === 1 && store.settings.live_mode === false && mode.textContent === "MODE: DRY RUN" && mode.getAttribute("aria-pressed") === "false", "clicking again switches back to DRY RUN without a confirm", mode.textContent);
+    ok(confirms.length === 1 && store.settings.live_mode === false && mode.textContent === "MODE: DRY RUN" && mode.getAttribute("aria-checked") === "false", "clicking again switches back to DRY RUN without a confirm, aria-checked false", mode.textContent);
     p.win.confirm = (msg) => { confirms.push(msg); return false; };
     mode.click(); await tick();
-    ok(confirms.length === 2 && store.settings.live_mode === false && mode.textContent === "MODE: DRY RUN", "a declined confirm leaves DRY RUN", mode.textContent);
+    ok(confirms.length === 2 && store.settings.live_mode === false && mode.textContent === "MODE: DRY RUN" && mode.getAttribute("aria-checked") === "false", "a declined confirm leaves DRY RUN (the switch stays off, aria-checked false)", mode.textContent);
 
     stepBtn.click(); await tick();
-    ok(store.settings.step_by_step === true && stepBtn.getAttribute("aria-pressed") === "true" && doc.getElementById("step-toggle-label").textContent === "slow mode" && shown("icon-snail") && !shown("icon-warning") && /slow mode: step-by-step confirmation is on/.test(stepBtn.title), 'clicking the step button writes step_by_step=true: "slow mode" with the snail only, aria-pressed true, title updated', stepBtn.textContent.trim());
+    ok(store.settings.step_by_step === true && stepBtn.getAttribute("aria-checked") === "false" && doc.getElementById("step-toggle-label").textContent === "slow mode" && shown("icon-snail") && !shown("icon-warning") && /slow mode: step-by-step confirmation is on/.test(stepBtn.title), 'clicking the step button writes step_by_step=true: "slow mode" with the snail only, aria-checked false (off = slow mode), title updated', stepBtn.textContent.trim());
     stepBtn.click(); await tick();
-    ok(store.settings.step_by_step === false && stepBtn.getAttribute("aria-pressed") === "false" && doc.getElementById("step-toggle-label").textContent === "fast mode" && shown("icon-warning") && !shown("icon-snail"), 'clicking again writes false: "fast mode" with the warning sign only', stepBtn.textContent.trim());
+    ok(store.settings.step_by_step === false && stepBtn.getAttribute("aria-checked") === "true" && doc.getElementById("step-toggle-label").textContent === "fast mode" && shown("icon-warning") && !shown("icon-snail"), 'clicking again writes false: "fast mode" with the warning sign only, aria-checked true', stepBtn.textContent.trim());
     ok(doc.getElementById("error").hidden === true, "no error shown for an accepted toggle");
     p.win.close();
     const p2 = await loadPage("options/options.html", store, OPTIONS_SCRIPTS);
@@ -983,6 +1054,12 @@ function setSelect(p, name, value) {
     ok(/A run is in progress: stop it before changing the mode/.test(doc.getElementById("mode").title), "the banner's title says the mode is locked during the run", doc.getElementById("mode").title);
     doc.getElementById("step-toggle").click(); await tick();
     ok(store.settings.step_by_step === false && doc.getElementById("step-toggle-label").textContent === "fast mode" && err.hidden === false && /A run is in progress/.test(err.textContent), "toggling step-by-step during a run is refused the same way", err.textContent);
+    {
+      const m = doc.getElementById("mode"), s = doc.getElementById("step-toggle");
+      ok(m.classList.contains("locked") && s.classList.contains("locked") && m.disabled === false && s.disabled === false && m.getAttribute("aria-checked") === "false" && s.getAttribute("aria-checked") === "true",
+        "during a run both switches carry .locked (the disabled look) but stay enabled, so a click reaches the refusal; aria-checked unchanged", `${m.className} / ${s.className}`);
+      ok(/A run is in progress: stop it before changing the mode\.$/.test(m.title) && /A run is in progress: stop it before changing this\.$/.test(s.title), "both titles end with the lock text, unchanged", `${m.title} | ${s.title}`);
+    }
     const popupJs = fs.readFileSync(path.join(E.EXT, "popup/popup.js"), "utf8");
     const optionsJs = fs.readFileSync(path.join(E.EXT, "options/options.js"), "utf8");
     ok((popupJs.match(/K\.saveSettings\(/g) || []).length === 2 && (optionsJs.match(/K\.saveSettings\(/g) || []).length === 2 && !/storage\.local\.set\(\{\s*\[KEYS\.SETTINGS\]/.test(popupJs + optionsJs), "both pages write settings only through MGC.saveSettings (the one path)");
@@ -1013,6 +1090,17 @@ function setSelect(p, name, value) {
     };
     const p = await loadPage("popup/popup.html", store, POPUP_SCRIPTS);
     ok(/^waiting for your confirmation on proj-one\/claude-haiku-4-5: Next \(job 2\/2\)/.test(p.document.getElementById("status").textContent), "awaiting_confirmation: the status says whose confirmation is awaited and for which step", p.document.getElementById("status").textContent);
+    p.win.close();
+  }
+  {
+    // The API-enablement panel (policy "ask"): the step reads "Enable the API".
+    const store = {
+      settings: Object.assign({}, FULL, { api_enable_policy: "ask" }), running: true, run: { runId: "r", live: false },
+      current: { jobIndex: 0, phase: "awaiting_confirmation", awaiting: "api-enable" },
+      queue: [{ projectId: "proj-one", modelSlug: "claude-haiku-4-5", status: "running", phase: "awaiting_confirmation", awaiting: "api-enable", step: "waiting for your confirmation before Enable the API", message: "" }]
+    };
+    const p = await loadPage("popup/popup.html", store, POPUP_SCRIPTS);
+    ok(/^waiting for your confirmation on proj-one\/claude-haiku-4-5: Enable the API \(job 1\/1\)/.test(p.document.getElementById("status").textContent), "(api policy) awaiting_confirmation(api-enable): the popup status reads Enable the API", p.document.getElementById("status").textContent);
     p.win.close();
   }
   {
@@ -1089,8 +1177,8 @@ function setSelect(p, name, value) {
     const a = cells(rows[2]);
     ok(a[0] === `${new Date(RUN_A.startedAt).toLocaleString()}ended ${new Date(RUN_A.finishedAt).toLocaleString()}: all jobs processed`, "started and ended with the reason", a[0]);
     ok(a[1] === "DRY RUN" && cells(rows[1])[1] === "FULL RUN · step-by-step" && rows[1].querySelector("td.mode .live") && !rows[2].querySelector("td.mode .live"), "the mode cell: DRY RUN, or FULL RUN in the warning colour, with the step-by-step mark", cells(rows[1])[1]);
-    ok(a[2] === "2" && a[3] === "done 0 · dry-run 1 · skipped 1 · failed 0 · unverified 0 · stopped 0", "jobs and the six counts (as the popup's summary counts them)", a[3]);
-    ok(cells(rows[1])[3] === "done 1 · dry-run 0 · skipped 0 · failed 0 · unverified 0 · stopped 1" && cells(rows[0])[3] === "done 0 · dry-run 0 · skipped 0 · failed 0 · unverified 0 · stopped 0 · pending 2", "counts of the other runs (a pending count only when some job is pending)", cells(rows[0])[3]);
+    ok(a[2] === "2" && a[3] === "done 0 · dry-run 1 · skipped 1 · skipped-by-you 0 · not-enabled 0 · failed 0 · unverified 0 · stopped 0", "jobs and the eight counts (as the popup's summary counts them)", a[3]);
+    ok(cells(rows[1])[3] === "done 1 · dry-run 0 · skipped 0 · skipped-by-you 0 · not-enabled 0 · failed 0 · unverified 0 · stopped 1" && cells(rows[0])[3] === "done 0 · dry-run 0 · skipped 0 · skipped-by-you 0 · not-enabled 0 · failed 0 · unverified 0 · stopped 0 · pending 2", "counts of the other runs (a pending count only when some job is pending)", cells(rows[0])[3]);
     const recA = await RLNODE.get("run-a");
     const sizeA = RL.sizeOf(recA);
     ok(recA.lineCount === 4 && recA.byteCount > 0 && a[4] === `4 lines · ${RL.sizeText(sizeA)}` && sizeA > 800 && /^\d+(\.\d)? KB$/.test(RL.sizeText(sizeA)), "the log cell: the line count (from the counter) and the size from the counters (schema v2)", `${a[4]} (lineCount ${recA.lineCount}, byteCount ${recA.byteCount}, sizeOf ${sizeA})`);
@@ -1108,7 +1196,7 @@ function setSelect(p, name, value) {
     const expectedA = RLNODE.textOf(recA, await RLNODE.readLines("run-a"));
     ok(blob.type.startsWith("text/plain") && text === expectedA, "the file is text/plain holding MGC_RUNLOG.textOf(record, lines read by the index cursor)", blob.type);
     const lines = text.split("\n");
-    ok(lines[0] === "Model Garden Clicker run log" && lines[1] === "run id:        run-a" && lines[2] === "started:       2026-10-08T10:05:00.000Z" && lines[3] === "ended:         2026-10-08T10:09:30.000Z" && lines[4] === "mode:          DRY RUN" && lines[5] === "step-by-step:  off" && lines[6] === "reason:        all jobs processed" && lines[7] === "jobs:          2 (done 0 · dry-run 1 · skipped 1 · failed 0 · unverified 0 · stopped 0)" && lines[8] === "log lines:     4",
+    ok(lines[0] === "Model Garden Clicker run log" && lines[1] === "run id:        run-a" && lines[2] === "started:       2026-10-08T10:05:00.000Z" && lines[3] === "ended:         2026-10-08T10:09:30.000Z" && lines[4] === "mode:          DRY RUN" && lines[5] === "step-by-step:  off" && lines[6] === "reason:        all jobs processed" && lines[7] === "jobs:          2 (done 0 · dry-run 1 · skipped 1 · skipped-by-you 0 · not-enabled 0 · failed 0 · unverified 0 · stopped 0)" && lines[8] === "log lines:     4",
       "the header block: run id, start, end (ISO), mode, step-by-step, reason, jobs with counts, line count", lines.slice(0, 9).join(" | "));
     const tableStart = lines.indexOf("job  project   model             status   started                   ended                     message");
     ok(tableStart === 10 && lines[11] === "1    proj-one  claude-haiku-4-5  dry-run  2026-10-08T10:05:01.000Z  2026-10-08T10:07:00.000Z  dry run: checkbox ticked" && lines[12] === "2    proj-two  claude-haiku-4-5  skipped  2026-10-08T10:07:01.000Z  2026-10-08T10:09:29.000Z  skipped: already enabled", "then the job results as a plain-text table", lines.slice(10, 13).join(" | "));
@@ -1373,6 +1461,84 @@ function setSelect(p, name, value) {
     fakeIDB.reset();
   }
 
+  console.log("--- (T6/T7) popup: the per-run \"Check only\" box, its refusal with FULL RUN, CHECK ONLY in the status and the summary, not-enabled in the counts");
+  {
+    const slug0 = JSON.parse(fs.readFileSync(path.join(E.EXT, "models.json"), "utf8"))[0].slug;
+    const fill = async (p, projects) => {
+      p.document.getElementById("projects").value = projects;
+      const cb = Array.from(p.document.querySelectorAll("#models input")).find((x) => x.value === slug0);
+      cb.checked = true; cb.dispatchEvent(new p.win.Event("change", { bubbles: true })); await tick();
+    };
+    // (T6) the box exists next to include-done, unticked by default, with a tooltip.
+    const store = { settings: Object.assign({}, FULL) };
+    let p = await loadPage("popup/popup.html", store, POPUP_SCRIPTS);
+    const box = p.document.getElementById("check-only");
+    const label = box && box.closest("label");
+    ok(box && box.type === "checkbox" && box.checked === false && label && /^ Check only: read whether each model is enabled; click nothing$/.test(label.textContent) && /click/i.test(label.title || "") && label.previousElementSibling && label.previousElementSibling.contains(p.document.getElementById("include-done")),
+      "(T6) the \"Check only\" box exists under the include-done box, unticked by default, with its label and a tooltip", label && label.textContent);
+    // (T6) ticked: START carries checkOnly true; the box is spent and never stored.
+    box.checked = true; box.dispatchEvent(new p.win.Event("change", { bubbles: true })); await tick();
+    await fill(p, "proj-c");
+    p.document.getElementById("start").click(); await tick();
+    let starts = (store.__messages || []).filter((m) => m.type === p.K.MSG.START);
+    ok(starts.length === 1 && starts[0].checkOnly === true && starts[0].live === false, "(T6) a ticked box travels as checkOnly true in MSG.START", JSON.stringify(starts));
+    ok(box.checked === false && !("checkOnly" in (store.popup_state || {})), "(T6) the Start click spends the box (unticked after) and nothing is stored in popup_state", JSON.stringify(store.popup_state));
+    // (T6 control) unticked: START does not carry checkOnly true; include-done behaves as before.
+    p.document.getElementById("include-done").checked = true;
+    p.document.getElementById("start").click(); await tick();
+    starts = (store.__messages || []).filter((m) => m.type === p.K.MSG.START);
+    ok(starts.length === 2 && starts[1].checkOnly !== true && starts[1].includeDone === true && p.document.getElementById("include-done").checked === false, "(T6 control) an unticked box sends no checkOnly true; the include-done box still travels and is spent", JSON.stringify(starts[1]));
+    p.win.close();
+    // (T6) FULL RUN plus the box: the error line, no MSG.START, no guard preview, no confirm; the box is spent.
+    const storeF = { settings: Object.assign({}, FULL, { live_mode: true }) };
+    p = await loadPage("popup/popup.html", storeF, POPUP_SCRIPTS);
+    const confirmsF = []; p.win.confirm = (m) => { confirmsF.push(m); return true; };
+    await fill(p, "proj-f");
+    p.document.getElementById("check-only").checked = true;
+    p.document.getElementById("start").click(); await tick();
+    const err = p.document.getElementById("error");
+    ok(err.hidden === false && err.textContent === "Check only cannot be combined with FULL RUN: switch to DRY RUN or untick the box" && !(storeF.__messages || []).some((m) => m.type === p.K.MSG.START || m.type === p.K.MSG.GUARD_PREVIEW) && confirmsF.length === 0 && p.document.getElementById("check-only").checked === false,
+      "(T6) MODE: FULL RUN with the box ticked: the error line, nothing sent (no START, no preview), no confirm, the box spent", `${err.textContent} ${JSON.stringify(storeF.__messages || [])}`);
+    // (T6 control) FULL RUN without the box: the confirm and START as before.
+    p.document.getElementById("start").click(); await tick();
+    ok(confirmsF.length === 1 && (storeF.__messages || []).some((m) => m.type === p.K.MSG.START && m.live === true && m.checkOnly !== true), "(T6 control) FULL RUN without the box: the confirm, then START (no checkOnly)", JSON.stringify(storeF.__messages || []));
+    p.win.close();
+    // (T7) a running check-only run: the status line reads CHECK ONLY next to the mode; a not-enabled row has its class.
+    const running = (checkOnly) => ({
+      settings: Object.assign({}, FULL), running: true, run: { runId: "r", live: false, checkOnly },
+      current: { jobIndex: 1, phase: "model" },
+      queue: [{ projectId: "proj-a", modelSlug: "claude-haiku-4-5", status: "not-enabled", message: "not enabled: the Enable button is offered; nothing was clicked (check only)" },
+        { projectId: "proj-b", modelSlug: "claude-haiku-4-5", status: "running", phase: "model", message: "" }]
+    });
+    p = await loadPage("popup/popup.html", running(true), POPUP_SCRIPTS);
+    const status = p.document.getElementById("status").textContent;
+    ok(/^\[DRY RUN · CHECK ONLY\] running job 2\/2: proj-b \/ claude-haiku-4-5 \[model\]/.test(status) && /not-enabled 1/.test(status), "(T7) the status line of a running check-only run reads [DRY RUN · CHECK ONLY] and counts not-enabled", status);
+    const row = p.document.querySelector("#results tbody tr");
+    ok(row && row.className === "not-enabled" && row.querySelector("td.st").textContent === "not-enabled", "(T7) a not-enabled job's row carries the not-enabled class", row && row.outerHTML.slice(0, 120));
+    p.win.close();
+    p = await loadPage("popup/popup.html", running(false), POPUP_SCRIPTS);
+    ok(!/CHECK ONLY/.test(p.document.getElementById("status").textContent), "(T7 control) a run without checkOnly says nothing of it", p.document.getElementById("status").textContent);
+    p.win.close();
+    const css = fs.readFileSync(path.join(E.EXT, "popup/popup.css"), "utf8");
+    ok(/tr\.not-enabled td\.st\s*\{\s*color:\s*var\(--mgc-info\);\s*\}/.test(css), "(T7) popup.css colours the not-enabled status with --mgc-info");
+    // (T7) the end-of-run summary of a check-only run: CHECK ONLY in its title, not-enabled in the eight counts.
+    const fin = (checkOnly) => ({ settings: Object.assign({}, FULL), running: false, run: { runId: "rs", live: false, checkOnly, finishedAt: 1, reason: "all jobs processed" }, summary_ack: { runId: "rs", tabId: 1, reason: "all jobs processed", ack: false },
+      queue: [{ projectId: "proj-a", modelSlug: "claude-haiku-4-5", status: "not-enabled", message: "x" }, { projectId: "proj-b", modelSlug: "claude-haiku-4-5", status: "skipped", message: "skipped: already enabled (check only)" }] });
+    p = await loadPage("popup/popup.html", fin(true), POPUP_SCRIPTS);
+    ok(p.document.querySelector("#summary .title").textContent === "Run all jobs processed: 2 job(s) [DRY RUN · CHECK ONLY]" && p.document.querySelector("#summary .counts").textContent === "done 0 · dry-run 0 · skipped 1 · skipped-by-you 0 · not-enabled 1 · failed 0 · unverified 0 · stopped 0",
+      "(T7) the summary of a check-only run names CHECK ONLY and counts not-enabled among the eight counts", `${p.document.querySelector("#summary .title").textContent} | ${p.document.querySelector("#summary .counts").textContent}`);
+    p.win.close();
+    p = await loadPage("popup/popup.html", fin(false), POPUP_SCRIPTS);
+    ok(p.document.querySelector("#summary .title").textContent === "Run all jobs processed: 2 job(s)", "(T7 control) the summary of a run without checkOnly has no CHECK ONLY", p.document.querySelector("#summary .title").textContent);
+    p.win.close();
+    // The run log's text header names a check-only run in the mode line (the Runs page shows "· check only").
+    const head = RLNODE.textOf({ runId: "x", startedAt: 0, finishedAt: 1, live: false, checkOnly: true, stepByStep: false, reason: "r", jobs: [], results: [], lineCount: 0 }, []).split("\n");
+    const headC = RLNODE.textOf({ runId: "x", startedAt: 0, finishedAt: 1, live: false, stepByStep: false, reason: "r", jobs: [], results: [], lineCount: 0 }, []).split("\n");
+    ok(head[4] === "mode:          DRY RUN · check only" && headC[4] === "mode:          DRY RUN", "the downloaded log's mode line says \"· check only\" for a check-only run, nothing for another (control)", `${head[4]} | ${headC[4]}`);
+    const runsJs = fs.readFileSync(path.join(E.EXT, "runs/runs.js"), "utf8");
+    ok(/rec\.checkOnly === true\) span\(td, "sbs", " · check only"\)/.test(runsJs), "the Runs page's mode cell adds \"· check only\" for a check-only record");
+  }
+
   console.log('--- options page: the Logs section ("Runs to keep", Purge all)');
   {
     await seed([RUN_A, RUN_B]);
@@ -1578,24 +1744,95 @@ function setSelect(p, name, value) {
     r = await choose(p, JSON.stringify({ schema: 1, popup: { models: ["Claude-Haiku-5-5", null, "claude-haiku-5-5", "Claude-Private-9"], projects: [null, "proj-one"] } }));
     await submit(p);
     ok(!r.error && JSON.stringify(store.popup_state.models) === '["claude-haiku-5-5"]' && /moved to the extra slugs: Claude-Private-9\./.test(r.text) && store.popup_state.projects === "proj-one", "ticked models match the list case-insensitively (the list's spelling kept, once); null entries in a list are dropped", `${r.text} | ${JSON.stringify(store.popup_state)}`);
-    // The project and model lists are capped at 2,000 characters joined, and the extra slugs again after the move.
-    const capIds = Array.from({ length: 90 }, (_, i) => `proj-cap-${String(i).padStart(4, "0")}-abcdefghij`);
+    // The project and model lists are capped at 8,192 characters joined (CONFIG_LIST_MAX), and the extra slugs at 2,000 again after the move.
+    // 350 ids of 24 characters join to 8,749 characters; 400 slugs joined with ", " pass 8,192 too.
+    const capIds = Array.from({ length: 350 }, (_, i) => `proj-cap-${String(i).padStart(4, "0")}-abcdefghij`);
     r = await choose(p, JSON.stringify({ schema: 1, popup: { projects: capIds } }));
-    ok(r.error && /popup\.projects is longer than 2000 characters/.test(r.text), "a project list over 2,000 characters joined is refused naming the key", r.text);
-    const capSlugs = Array.from({ length: 120 }, (_, i) => `claude-cap-${i}-abcdefg`);
+    ok(r.error && /popup\.projects is longer than 8192 characters/.test(r.text), "a project list over 8,192 characters joined is refused naming the key", r.text);
+    const capSlugs = Array.from({ length: 400 }, (_, i) => `claude-cap-${i}-abcdefg`);
     r = await choose(p, JSON.stringify({ schema: 1, popup: { models: capSlugs } }));
-    ok(r.error && /popup\.models is longer than 2000 characters/.test(r.text), "a model list over 2,000 characters joined is refused naming the key", r.text);
+    ok(r.error && /popup\.models is longer than 8192 characters/.test(r.text), "a model list over 8,192 characters joined is refused naming the key", r.text);
     r = await choose(p, JSON.stringify({ schema: 1, popup: { models: capSlugs.slice(0, 60), extra: capSlugs.slice(60, 100).join(",") } }));
     ok(r.error && /popup\.extra is longer than 2000 characters once the ticked models not in the model list are moved into it/.test(r.text), "the extra slugs are capped again after the unknown ticked models move into them", r.text);
-    // The project cap applies to the trimmed IDs joined, in the text form too; padding alone does not trip it.
+    // The project list cap applies to the trimmed IDs joined, in the text form too; padding alone does not trip it.
     r = await choose(p, JSON.stringify({ schema: 1, popup: { projects: capIds.join("\n") } }));
-    ok(r.error && /popup\.projects is longer than 2000 characters/.test(r.text), "a project text over 2,000 characters (trimmed IDs joined) is refused naming the key", r.text);
-    r = await choose(p, JSON.stringify({ schema: 1, popup: { projects: "   proj-pad-one   \n" + " ".repeat(2100) + "\n   proj-pad-two   " } }));
+    ok(r.error && /popup\.projects is longer than 8192 characters/.test(r.text), "a project text over 8,192 characters (trimmed IDs joined) is refused naming the key", r.text);
+    r = await choose(p, JSON.stringify({ schema: 1, popup: { projects: "   proj-pad-one   \n" + " ".repeat(8300) + "\n   proj-pad-two   " } }));
     await submit(p);
-    ok(!r.error && store.popup_state.projects === "proj-pad-one\nproj-pad-two", "a project text padded past 2,000 characters with blanks is accepted (the cap counts the trimmed IDs)", `${r.text} | ${JSON.stringify(store.popup_state.projects)}`);
+    ok(!r.error && store.popup_state.projects === "proj-pad-one\nproj-pad-two", "a project text padded past 8,192 characters with blanks is accepted (the cap counts the trimmed IDs)", `${r.text} | ${JSON.stringify(store.popup_state.projects)}`);
     // A list that empties to nothing leaves the current value, with a notice.
     r = await choose(p, JSON.stringify({ schema: 1, popup: { projects: [null, "  "], models: [null] } }));
     ok(!r.error && /popup\.projects holds no project ID, so the current ones are kept/.test(r.text) && /popup\.models holds no model slug, so the current selection is kept/.test(r.text), "a project or model list that empties to nothing keeps the current value and says so", r.text);
+    p.win.close();
+  }
+
+  console.log("--- (api policy) constants.js: parseApiEnableOverrides and apiEnablePolicyFor");
+  {
+    const K = globalThis.MGC;
+    let o = K.parseApiEnableOverrides("my-proj-1: never\n\n   \nOther-Proj : ask\r\nthird-proj:enable\n");
+    ok(o.ok && o.errors.length === 0 && JSON.stringify(o.map) === '{"my-proj-1":"never","other-proj":"ask","third-proj":"enable"}', "parseApiEnableOverrides: three lines, blank lines ignored, spaces around the colon allowed, the map keyed by the lower-cased ID", JSON.stringify(o));
+    o = K.parseApiEnableOverrides("good-proj: never\nnot a project: never\n1proj: never\nmy-proj-1: maybe\nno colon here");
+    ok(!o.ok && o.errors.length === 4 && /^line 2 "not a project: never"/.test(o.errors[0]) && /^line 3 "1proj: never"/.test(o.errors[1]) && /^line 4 "my-proj-1: maybe": the policy must be enable, ask or never/.test(o.errors[2]) && /^line 5 "no colon here"/.test(o.errors[3]), "parseApiEnableOverrides: one error per bad line naming its number and text", JSON.stringify(o.errors));
+    ok(K.parseApiEnableOverrides("").ok && K.parseApiEnableOverrides(undefined).ok, "control: an empty or missing text parses to no overrides");
+    const s = { api_enable_policy: "ask", api_enable_overrides: "My-Proj-1: never" };
+    ok(JSON.stringify(K.apiEnablePolicyFor(s, "my-proj-1")) === '{"policy":"never","source":"override"}' && JSON.stringify(K.apiEnablePolicyFor(s, "MY-PROJ-1")) === '{"policy":"never","source":"override"}', "apiEnablePolicyFor: the override beats the default, matched case-insensitively", JSON.stringify(K.apiEnablePolicyFor(s, "my-proj-1")));
+    ok(JSON.stringify(K.apiEnablePolicyFor(s, "other-proj")) === '{"policy":"ask","source":"default"}', "control: a project without a line gets the default with source default");
+    ok(JSON.stringify(K.apiEnablePolicyFor({ api_enable_policy: "never", api_enable_overrides: "my-proj-1: enable\nbad line" }, "my-proj-1")) === '{"policy":"never","source":"default"}', "an unparsable overrides text falls back to the default policy as a whole");
+    ok(JSON.stringify(K.apiEnablePolicyFor({}, "my-proj-1")) === '{"policy":"enable","source":"default"}' && JSON.stringify(K.apiEnablePolicyFor({ api_enable_policy: "sometimes" }, "my-proj-1")) === '{"policy":"enable","source":"default"}', "no setting, or an unknown one: enable (today's behaviour)");
+    ok(K.missingSettings(Object.assign({}, FULL, { api_enable_policy: "", api_enable_overrides: "" })).length === 0 && !K.REQUIRED_SETTINGS.includes("api_enable_policy"), "the two keys are never required");
+    ok(K.SETTINGS_LABELS.api_enable_policy && K.SETTINGS_LABELS.api_enable_overrides && K.CONFIRM_STEP.API_ENABLE === "api-enable" && K.CONFIRM_STEP_LABEL["api-enable"] === "Enable the API", "labels for both keys; the step api-enable is labelled Enable the API");
+  }
+
+  console.log("--- (api policy) options page: the API enablement section, Save validation, export and import");
+  {
+    let store = { settings: Object.assign({}, FULL) };
+    let p = await loadPage("options/options.html", store, OPTIONS_SCRIPTS);
+    let doc = p.document;
+    const form = doc.getElementById("form");
+    const sec = doc.querySelector("fieldset.api-enable");
+    const fieldsets = Array.from(doc.querySelectorAll("fieldset"));
+    ok(sec && sec.querySelector("legend").textContent === "API enablement" && fieldsets.indexOf(sec) === fieldsets.indexOf(doc.querySelector("fieldset.advanced")) - 1, "the API enablement section sits right above Advanced");
+    const sel = form.elements.api_enable_policy;
+    ok(sel && sel.tagName === "SELECT" && Array.from(sel.options).map((x) => x.value).join() === "enable,ask,never" && sel.value === "enable", "the policy select offers enable, ask, never and shows enable by default", sel && sel.value);
+    const ta = form.elements.api_enable_overrides;
+    ok(ta && ta.tagName === "TEXTAREA" && ta.placeholder === "my-terraform-project: never" && /Terraform/.test(sec.textContent) && /Enable APIs/.test(sec.textContent), "the overrides textarea with its placeholder; the paragraph names the dialog and Terraform");
+    const errLine = () => { const e = doc.getElementById("api-enable-error"); return e.hidden ? "" : e.textContent; };
+    ta.value = "not a project: never\n1proj: never\nmy-proj-1: maybe";
+    let sv = await submit(p);
+    ok(sv.error && /API enablement/.test(sv.text) && /line 1 "not a project: never"/.test(errLine()) && /line 2 "1proj: never"/.test(errLine()) && /line 3 "my-proj-1: maybe"/.test(errLine()) && store.settings.api_enable_overrides === undefined, "Save refuses bad lines, naming each line; nothing stored", errLine());
+    ta.value = "My-Proj-1: never\n";
+    setSelect(p, "api_enable_policy", "ask");
+    sv = await submit(p);
+    ok(!sv.error && store.settings.api_enable_overrides === "My-Proj-1: never\n" && store.settings.api_enable_policy === "ask" && errLine() === "", "Save accepts My-Proj-1: never and stores the text as typed with the policy", JSON.stringify(store.settings));
+    p.win.close();
+    // Reload: both fields show what is stored; export carries both keys.
+    p = await loadPage("options/options.html", store, OPTIONS_SCRIPTS);
+    doc = p.document;
+    ok(doc.getElementById("form").elements.api_enable_policy.value === "ask" && doc.getElementById("form").elements.api_enable_overrides.value === "My-Proj-1: never\n", "a reload shows the stored policy and overrides");
+    doc.getElementById("config-export").click(); await tick(); await tick();
+    const exported = JSON.parse(await store.__blobs[store.__blobs.length - 1].text());
+    ok(exported.settings.api_enable_policy === "ask" && exported.settings.api_enable_overrides === "My-Proj-1: never\n", "Export carries api_enable_policy and api_enable_overrides", JSON.stringify(exported.settings));
+    p.win.close();
+    // Import: an unknown policy is refused naming the key; never is accepted and saved; the overrides round-trip.
+    store = { settings: Object.assign({}, FULL) };
+    p = await loadPage("options/options.html", store, OPTIONS_SCRIPTS);
+    doc = p.document;
+    const choose = async (pg, text) => {
+      const input = pg.document.getElementById("config-import");
+      Object.defineProperty(input, "files", { configurable: true, value: [new pg.win.File([text], "settings.json", { type: "application/json" })] });
+      input.dispatchEvent(new pg.win.Event("change", { bubbles: true }));
+      await tick(); await tick();
+      const n = pg.document.getElementById("config-note");
+      return { text: n.hidden ? "" : n.textContent, error: n.className === "error" };
+    };
+    let r = await choose(p, JSON.stringify({ schema: 1, settings: { api_enable_policy: "sometimes" } }));
+    ok(r.error && /settings\.api_enable_policy must be "enable", "ask" or "never"/.test(r.text) && doc.getElementById("form").elements.api_enable_policy.value === "enable", "import of api_enable_policy \"sometimes\" is refused naming the key; nothing filled", r.text);
+    r = await choose(p, JSON.stringify({ schema: 1, settings: { api_enable_overrides: "my-proj-1: maybe" } }));
+    ok(r.error && /settings\.api_enable_overrides/.test(r.text) && /line 1 "my-proj-1: maybe"/.test(r.text), "import of an overrides text with a bad line is refused naming the key and the line", r.text);
+    r = await choose(p, JSON.stringify(exported).replace('"api_enable_policy":"ask"', '"api_enable_policy":"never"'));
+    ok(!r.error && doc.getElementById("form").elements.api_enable_policy.value === "never" && doc.getElementById("form").elements.api_enable_overrides.value === "My-Proj-1: never", "import of \"never\" and the exported overrides is accepted and fills both fields", r.text);
+    sv = await submit(p);
+    ok(!sv.error && store.settings.api_enable_policy === "never" && store.settings.api_enable_overrides === "My-Proj-1: never", "Save keeps the imported policy and overrides", JSON.stringify(store.settings));
     p.win.close();
   }
 
@@ -1625,7 +1862,7 @@ function setSelect(p, name, value) {
     ok(d.getElementById("start").disabled === false && d.getElementById("start").title === "" && err(d).hidden === true, "(U1) control: Start is enabled and untouched, no error line; the person must press it");
     ok(d.getElementById("pairs").textContent === "2 project(s) × 1 model(s) = 2 pair(s)", "(U1) the pair line follows the fill", d.getElementById("pairs").textContent);
     // U3: the settings, the include-done box and the timing are untouched.
-    ok(JSON.stringify(store.settings) === JSON.stringify(FULL) && d.getElementById("include-done").checked === false && !("timing" in store) && d.getElementById("mode").textContent === "MODE: DRY RUN" && d.getElementById("step-toggle").getAttribute("aria-pressed") === "false", "(U3) after the fill: settings deep-equal the values before, include-done unchecked, no timing key, DRY RUN and fast mode as before");
+    ok(JSON.stringify(store.settings) === JSON.stringify(FULL) && d.getElementById("include-done").checked === false && !("timing" in store) && d.getElementById("mode").textContent === "MODE: DRY RUN" && d.getElementById("step-toggle").getAttribute("aria-checked") === "true", "(U3) after the fill: settings deep-equal the values before, include-done unchecked, no timing key, DRY RUN and fast mode as before");
     ok(Object.keys(store).filter((k) => !k.startsWith("__")).sort().join() === "popup_state,settings", "(U3) storage holds popup_state and settings only; the link wrote nothing else", Object.keys(store).join());
     // U12: Clear empties the three inputs, hides the banner, saves the empty state; the settings are unchanged.
     d.getElementById("link-clear").click(); await tick();
@@ -1679,16 +1916,16 @@ function setSelect(p, name, value) {
     p = await open("?tab=1&link=abc&v=1&projects=p-one-1", store, c); await tick(); d = p.document;
     ok(c.calls.length === 0 && /^link refused: the key "link" is not one of/.test(err(d).text) && d.getElementById("projects").value === "old-proj-1", "(U6) link= next to valid values: the whole link is refused (any bad item refuses all)", err(d).text);
     p.win.close();
-    // U8: 23 projects.
-    const projects23 = Array.from({ length: 23 }, (_, i) => `p-link-${String(i).padStart(3, "0")}`);
+    // U8: 200 projects.
+    const projects200 = Array.from({ length: 200 }, (_, i) => `p-link-${String(i).padStart(3, "0")}`);
     store = base(); c = recorder(true);
-    p = await open(`?tab=1&v=1&projects=${projects23.join(",")}&models=claude-haiku-4-5`, store, c); await tick(); d = p.document;
-    ok(c.calls.length === 1 && /23 project\(s\)/.test(c.calls[0]) && projects23.slice(0, 16).every((id) => c.calls[0].includes(id)) && !projects23.slice(16).some((id) => c.calls[0].includes(id)) && /\n  \.\.\. and 7 more \(every id is listed in the banner and the textarea after OK\)\.$/.test(c.calls[0]) && c.calls[0].split("\n").length <= K.DEEP_LINK.CONFIRM_ROWS && c.calls[0].split("\n").every((l) => l.length <= K.DEEP_LINK.CONFIRM_COLS - 1 || /^OK replaces/.test(l)), '(U8) 23 projects: the confirm names "23 project(s)", lists the first 16 ids and "and 7 more", within the row budget (the row test itself is in deep-link.cjs)', c.calls[0]);
-    ok(d.getElementById("pairs").textContent === "23 project(s) × 1 model(s) = 23 pair(s)" && d.getElementById("projects").value === projects23.join("\n") && projects23.every((id) => banner(d).text.includes(id)), "(U8) the pair line reads 23 project(s) × 1 model(s) = 23 pair(s); the banner lists every id", d.getElementById("pairs").textContent);
+    p = await open(`?tab=1&v=1&projects=${projects200.join(",")}&models=claude-haiku-4-5`, store, c); await tick(); d = p.document;
+    ok(c.calls.length === 1 && /200 project\(s\)/.test(c.calls[0]) && projects200.slice(0, 16).every((id) => c.calls[0].includes(id)) && !projects200.slice(16).some((id) => c.calls[0].includes(id)) && /\n  \.\.\. and 184 more \(every id is listed in the banner and textarea after OK\)\.$/.test(c.calls[0]) && c.calls[0].split("\n").length <= K.DEEP_LINK.CONFIRM_ROWS && c.calls[0].split("\n").every((l) => l.length <= K.DEEP_LINK.CONFIRM_COLS - 1 || /^OK replaces/.test(l)), '(U8) 200 projects: the confirm names "200 project(s)", lists the first 16 ids and "and 184 more", within the row budget (the row test itself is in deep-link.cjs)', c.calls[0]);
+    ok(d.getElementById("pairs").textContent === "200 project(s) × 1 model(s) = 200 pair(s)" && d.getElementById("projects").value === projects200.join("\n") && projects200.every((id) => banner(d).text.includes(id)), "(U8) the pair line reads 200 project(s) × 1 model(s) = 200 pair(s); the banner lists every id", d.getElementById("pairs").textContent);
     p.win.close();
     store = base(); c = recorder(true);
-    p = await open(`?tab=1&v=1&projects=${projects23.concat(["p-link-023"]).join(",")}`, store, c); await tick(); d = p.document;
-    ok(c.calls.length === 0 && /names 24 projects; at most 23 are accepted/.test(err(d).text) && d.getElementById("projects").value === "old-proj-1", "(U8) 24 projects: refused, nothing filled", err(d).text);
+    p = await open(`?tab=1&v=1&projects=${projects200.concat(["p-link-200"]).join(",")}`, store, c); await tick(); d = p.document;
+    ok(c.calls.length === 0 && /names 201 projects; at most 200 are accepted/.test(err(d).text) && d.getElementById("projects").value === "old-proj-1", "(U8) 201 projects: refused, nothing filled", err(d).text);
     p.win.close();
     // U9: verbatim, in link order.
     store = base(); c = recorder(true);
@@ -1717,10 +1954,10 @@ function setSelect(p, name, value) {
     ok(JSON.stringify(ticked(d)) === '["claude-haiku-4-5"]' && d.getElementById("extra-models").value === "my-own-slug" && store.popup_state.extra === "my-own-slug" && /models: claude-haiku-4-5; extra slugs \(not in the model list\): my-own-slug\./.test(banner(d).text), "(U11) the box is ticked, #extra-models holds my-own-slug, the banner names it as extra", banner(d).text);
     ok(d.getElementById("pairs").textContent === "1 project(s) × 2 model(s) = 2 pair(s)", "(U11) the pair line counts the extra slug (Start reads it)", d.getElementById("pairs").textContent);
     p.win.close();
-    // The 4096 limit on the page's own query string; a long link that is otherwise fine.
+    // The 16384 limit on the page's own query string; a long link (1,500 slugs, about 16,500 characters) refused on the length first.
     store = base(); c = recorder(true);
-    p = await open("?tab=1&v=1&projects=p-one-1&models=" + "claude-x-1,".repeat(380) + "claude-y-1", store, c); await tick(); d = p.document;
-    ok(c.calls.length === 0 && /longer than 4096 characters/.test(err(d).text) && d.getElementById("projects").value === "old-proj-1", "a link over 4096 characters in the query string is refused (by the parser's own cap, ?tab=1& not counted)", err(d).text);
+    p = await open("?tab=1&v=1&projects=p-one-1&models=" + "claude-x-1,".repeat(1500) + "claude-y-1", store, c); await tick(); d = p.document;
+    ok(c.calls.length === 0 && /longer than 16384 characters/.test(err(d).text) && d.getElementById("projects").value === "old-proj-1", "a link over 16384 characters in the query string is refused (by the parser's own cap, ?tab=1& not counted)", err(d).text);
     p.win.close();
     // A link while the popup tab shows an active run is dropped (D4): no confirm, nothing filled.
     store = Object.assign(base(), { running: true, run: { runId: "r-act", live: false }, queue: [{ projectId: "proj-run", modelSlug: "claude-haiku-4-5", status: "running" }], current: { jobIndex: 0, phase: "model" } }); c = recorder(true);

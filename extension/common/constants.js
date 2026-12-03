@@ -22,7 +22,7 @@
     TAB_ID: "tab_id",               // id of the worker tab used for the run
     LOG: "log",                     // array of { t, level, src, msg }, capped
     POPUP_STATE: "popup_state",     // last popup inputs: { projects (text), models (ticked slugs), extra (text), version (the manifest version that saved them) }
-    RUN: "run",                     // { runId, live, startedAt, finishedAt, reason }: the run's identity and mode snapshot
+    RUN: "run",                     // { runId, live, checkOnly, startedAt, finishedAt, reason }: the run's identity and mode snapshot (checkOnly: the popup's per-run "Check only" box; true only in a dry run)
     TIMING: "timing",               // advanced timing settings (options page "Advanced"); absent = constants below
     SUMMARY_ACK: "summary_ack",     // { runId, tabId, reason, ack }: written when a run ends; the end-of-run summary shows until ack is true (OK) or the next Start clears it
     RUNS_KEEP: "runs_keep",         // integer: how many per-run logs (common/runlog.js, IndexedDB) to keep; absent = RUNS_KEEP_DEFAULT
@@ -58,9 +58,10 @@
   MGC.CONFIRM_STEP = {
     NEXT: "next",                   // the questionnaire's Next button
     AGREE: "agree",                 // the Agreements page's Agree button (full run only)
-    NEXT_JOB: "next-job"            // dry run: the Agreements page is done; "Next job" or "Stop" ends the job
+    NEXT_JOB: "next-job",           // dry run: the Agreements page is done; "Next job" or "Stop" ends the job
+    API_ENABLE: "api-enable"        // API-enablement policy "ask": the "Enable APIs" dialog's Enable (any mode, step-by-step or not)
   };
-  MGC.CONFIRM_STEP_LABEL = { next: "Next", agree: "Agree", "next-job": "Next job" };
+  MGC.CONFIRM_STEP_LABEL = { next: "Next", agree: "Agree", "next-job": "Next job", "api-enable": "Enable the API" };
   /* A trusted Continue older than this no longer satisfies the Agree guard. */
   MGC.CONTINUE_MAX_AGE_MS = 5 * 60 * 1000;
 
@@ -72,6 +73,8 @@
     UNVERIFIED: "unverified",       // live mode: Agree clicked, no confirmation observed in time
     DRY_RUN: "dry-run",             // dry run: stopped on the Agreements page before Agree
     SKIPPED: "skipped",             // model already enabled for this project
+    SKIPPED_BY_USER: "skipped-by-you", // step-by-step: you pressed Skip on the panel; nothing further was clicked and the run went on; a later run attempts the pair again (only "skipped" = already enabled is left out)
+    NOT_ENABLED: "not-enabled",     // check-only run: the Enable button is offered, or the "Enable APIs" dialog shows; nothing was clicked; a later run attempts the pair again
     FAILED: "failed",
     STOPPED: "stopped"
   };
@@ -88,7 +91,7 @@
    * message about a job carries the runId it belongs to; the worker ignores
    * messages from a run that is no longer the current one. */
   MGC.MSG = {
-    START: "mgc:start",             // popup -> worker  { projects: [], models: [], live: bool } (the mode the popup showed)
+    START: "mgc:start",             // popup -> worker  { projects: [], models: [], live: bool, includeDone: bool, checkOnly: bool } (live: the mode the popup showed; checkOnly: read the enabled state, click nothing; refused with live)
     STOP: "mgc:stop",               // popup -> worker
     WHOAMI: "mgc:whoami",           // content -> worker: is this the run's worker tab?
     SET_PHASE: "mgc:set-phase",     // content -> worker  { runId, jobIndex, phase, awaiting? } (awaiting: the step, with phase awaiting_confirmation)
@@ -107,7 +110,7 @@
   /* The end-of-run summary: at most this many per-job lines, then "and N more"; messages cut to this length. */
   MGC.SUMMARY_MAX_LINES = 12;
   MGC.SUMMARY_MESSAGE_CHARS = 80;
-  MGC.SUMMARY_STATUSES = ["done", "dry-run", "skipped", "failed", "unverified", "stopped"];
+  MGC.SUMMARY_STATUSES = ["done", "dry-run", "skipped", "skipped-by-you", "not-enabled", "failed", "unverified", "stopped"];
 
   /** True when `summary` (KEYS.SUMMARY_ACK) is the unacknowledged summary of `run`. */
   MGC.summaryPending = function (summary, run) {
@@ -143,6 +146,64 @@
   MGC.summaryCountsText = function (counts) {
     const parts = MGC.SUMMARY_STATUSES.map((s) => `${s} ${counts[s] || 0}`);
     if (counts.pending) parts.push(`pending ${counts.pending}`);
+    return parts.join(" · ");
+  };
+
+  /**
+   * Run progress for the popup's progress line and the worker tab's badge
+   * (pure): { total, finished, percent, elapsedMs, perJobMs, remainingMs,
+   * state }. finished counts the jobs neither pending nor running; percent
+   * is floored (100 once the run finished); elapsedMs runs from the run's
+   * start to its end, or to `now`. perJobMs is the mean duration of the
+   * finished jobs that were navigated (numeric startedAt < finishedAt, no
+   * leftOut: a job the cross-run guard left out took no time), null when
+   * there is none; remainingMs = perJobMs x the jobs left, a guess, or
+   * null. state: "finished" (run.finishedAt set), "paused", "estimating"
+   * (no estimate yet) or "running".
+   */
+  MGC.runProgress = function (queue, run, now, paused) {
+    const jobs = Array.isArray(queue) ? queue : [];
+    const total = jobs.length;
+    let finished = 0, sum = 0, n = 0;
+    for (const j of jobs) {
+      if (!j || j.status === MGC.STATUS.PENDING || j.status === MGC.STATUS.RUNNING) continue;
+      finished += 1;
+      if (typeof j.startedAt === "number" && typeof j.finishedAt === "number" && j.finishedAt > j.startedAt && j.leftOut == null) {
+        sum += j.finishedAt - j.startedAt;
+        n += 1;
+      }
+    }
+    const done = !!(run && run.finishedAt);
+    const percent = total === 0 ? 0 : (done ? 100 : Math.floor((100 * finished) / total));
+    const elapsedMs = run && typeof run.startedAt === "number" ? Math.max(0, (run.finishedAt || now) - run.startedAt) : 0;
+    const perJobMs = n > 0 ? sum / n : null;
+    const remainingMs = perJobMs === null ? null : Math.round(perJobMs * (total - finished));
+    const state = done ? "finished" : paused === true ? "paused" : remainingMs === null ? "estimating" : "running";
+    return { total, finished, percent, elapsedMs, perJobMs, remainingMs, state };
+  };
+
+  /** "mm:ss" under an hour, "h:mm:ss" from an hour on (floored to seconds; negative or not a number: "00:00"). */
+  MGC.formatDuration = function (ms) {
+    if (typeof ms !== "number" || !isFinite(ms) || ms < 0) return "00:00";
+    const s = Math.floor(ms / 1000);
+    const pad = (x) => String(x).padStart(2, "0");
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+  };
+
+  /** The tail of a progress text: "~09:30 left", "estimating…", "paused", or "" (finished, or nothing left). */
+  MGC.progressEstimateText = function (p) {
+    if (p.state === "finished") return "";
+    if (p.state === "paused") return "paused";
+    if (p.state === "estimating" || p.remainingMs === null) return "estimating…";
+    return p.remainingMs === 0 ? "" : `~${MGC.formatDuration(p.remainingMs)} left`;
+  };
+
+  /** "3/12 jobs · 25 % · elapsed 03:12 · ~09:30 left" (the popup's progress line). */
+  MGC.progressText = function (p) {
+    const parts = [`${p.finished}/${p.total} jobs`, `${p.percent} %`, `elapsed ${MGC.formatDuration(p.elapsedMs)}`];
+    const tail = MGC.progressEstimateText(p);
+    if (tail) parts.push(tail);
     return parts.join(" · ");
   };
 
@@ -349,7 +410,66 @@
     intended_users: "Intended users",
     use_cases: "Use cases",
     aup_additional_requirements: "Acceptable Use Policy answer",
-    aup_details: "Acceptable Use Policy details"
+    aup_details: "Acceptable Use Policy details",
+    api_enable_policy: "API enablement policy",
+    api_enable_overrides: "Per-project API enablement overrides"
+  };
+
+  /*
+   * API-enablement policy (options page, "API enablement"): what the
+   * extension does with the console's "Enable APIs" dialog. "enable" clicks
+   * its Enable (the behaviour before the policy existed), "ask" shows a
+   * panel in the console tab (Enable the API / Skip / Stop), "never" fails
+   * the job naming the API and clicks nothing (a project whose APIs are
+   * managed by Terraform or another tool). api_enable_policy is the default;
+   * api_enable_overrides holds one line per project, "project-id: policy".
+   * Neither is ever required (missingSettings reads only the questionnaire).
+   */
+  MGC.API_ENABLE_POLICIES = ["enable", "ask", "never"];
+  MGC.API_ENABLE_DEFAULT_POLICY = "enable";
+
+  /**
+   * Parse the overrides text: one line per project, "project-id: enable|ask|never",
+   * spaces around the colon allowed, blank lines ignored. The project ID is
+   * compared case-insensitively: it is lower-cased, must then pass
+   * isValidProjectId, and keys the map; the value is read case-insensitively.
+   * A project listed twice is an error. Returns { ok, errors, map }: one error
+   * per bad line, naming its number and text; map is { lower-cased id: policy }.
+   */
+  MGC.parseApiEnableOverrides = function (text) {
+    const errors = [];
+    const map = {};
+    const lines = String(text === undefined || text === null ? "" : text).split(/\r?\n/);
+    lines.forEach((raw, i) => {
+      const line = raw.trim();
+      if (!line) return;
+      const where = `line ${i + 1} "${line.slice(0, 80)}"`;
+      const m = /^([^:]*?)\s*:\s*(\S*)$/.exec(line);
+      if (!m) { errors.push(`${where}: expected "project-id: enable|ask|never"`); return; }
+      const id = m[1].toLowerCase();
+      const policy = m[2].toLowerCase();
+      if (!MGC.isValidProjectId(id)) { errors.push(`${where}: "${m[1].slice(0, 60)}" is not a valid Cloud project ID`); return; }
+      if (!MGC.API_ENABLE_POLICIES.includes(policy)) { errors.push(`${where}: the policy must be enable, ask or never`); return; }
+      if (Object.prototype.hasOwnProperty.call(map, id)) { errors.push(`${where}: ${id} is listed on an earlier line`); return; }
+      map[id] = policy;
+    });
+    return { ok: errors.length === 0, errors, map };
+  };
+
+  /**
+   * The API-enablement policy for a project: { policy, source } with source
+   * "override" (a line of api_enable_overrides names the project, compared
+   * case-insensitively) or "default" (api_enable_policy, "enable" when it is
+   * missing or unknown). An overrides text that does not parse is ignored
+   * as a whole (the options page refuses to save one).
+   */
+  MGC.apiEnablePolicyFor = function (settings, projectId) {
+    const s = settings || {};
+    const def = MGC.API_ENABLE_POLICIES.includes(s.api_enable_policy) ? s.api_enable_policy : MGC.API_ENABLE_DEFAULT_POLICY;
+    const o = MGC.parseApiEnableOverrides(s.api_enable_overrides);
+    const id = String(projectId === undefined || projectId === null ? "" : projectId).toLowerCase();
+    if (o.ok && id && Object.prototype.hasOwnProperty.call(o.map, id)) return { policy: o.map[id], source: "override" };
+    return { policy: def, source: "default" };
   };
 
   /** True when the Acceptable Use Policy answer is "yes". */
@@ -383,7 +503,9 @@
     aup_details: "",
     live_mode: false,               // false = dry run (the options page shows it as a ticked "DRY RUN" box)
     step_by_step: false,            // true = wait for Continue in the page before Next and before Agree
-    inside_joke: false              // options page "inside joke" box: true shows step-by-step off as "kubardy mode", false as "fast mode" (text only)
+    api_enable_policy: "enable",    // the "Enable APIs" dialog: "enable" | "ask" | "never" (MGC.apiEnablePolicyFor)
+    api_enable_overrides: "",       // one line per project: "project-id: enable|ask|never"
+    inside_joke: false             // options page "inside joke" box: true shows step-by-step off as "kubardy mode", false as "fast mode" (text only)
   };
 
   /** The user-visible name of step-by-step off: "kubardy mode" with the inside joke box ticked, else "fast mode". */
@@ -414,7 +536,8 @@
    * The settings file (options page, Advanced: Export settings / Import
    * settings). One JSON object:
    *   { app, schema, exported, settings: { questionnaire fields,
-   *     step_by_step, inside_joke }, popup: { projects: [ids], models:
+   *     step_by_step, inside_joke, api_enable_policy,
+   *     api_enable_overrides }, popup: { projects: [ids], models:
    *     [ticked slugs], extra: "extra slugs" }, timing: {...}, runs_keep }
    * The DRY RUN / full-run mode (live_mode) is never exported or imported,
    * nor is the per-run "Include pairs already done or skipped" box. A
@@ -424,7 +547,8 @@
   MGC.CONFIG_APP = "model-garden-clicker";
   MGC.CONFIG_SCHEMA = 1;
   MGC.CONFIG_TEXT_MAX = 2000;       // the longest text value an import accepts (a longer one is refused, naming the key)
-  MGC.CONFIG_SETTINGS_KEYS = MGC.SETTINGS_FIELDS.concat(["step_by_step", "inside_joke"]);
+  MGC.CONFIG_LIST_MAX = 8192; // the longest project or model list (the entries joined) an import or a deep link accepts
+  MGC.CONFIG_SETTINGS_KEYS = MGC.SETTINGS_FIELDS.concat(["step_by_step", "inside_joke", "api_enable_policy", "api_enable_overrides"]);
   const CONFIG_TOP_KEYS = ["app", "schema", "exported", "settings", "popup", "timing", "runs_keep"];
   const NEVER_IMPORTED = ["live_mode", "dry_run", "include_done", "includeDone"];
   const isPlainObject = (v) => !!v && typeof v === "object" && !Array.isArray(v);
@@ -460,7 +584,8 @@
    * holds only what the file sets: { settings: {}, popup: {}, timing: {},
    * runs_keep? }. A missing, null or empty value is left out, so it leaves
    * the current value unchanged; a text value longer than CONFIG_TEXT_MAX
-   * is refused. format is "full" or "timing" (the old,
+   * is refused, and so is a project or model list whose entries, joined,
+   * are longer than CONFIG_LIST_MAX. format is "full" or "timing" (the old,
    * timing-only object).
    */
   MGC.parseConfig = function (obj) {
@@ -471,9 +596,9 @@
     // raises no notice.
     const entries = (o) => Object.entries(o).filter(([, v]) => v !== null && v !== undefined);
     const present = (o, k) => own(o, k) && o[k] !== null && o[k] !== undefined;
-    const tooLong = (path, text) => {
-      if (text.length <= MGC.CONFIG_TEXT_MAX) return false;
-      errors.push(`${path} is longer than ${MGC.CONFIG_TEXT_MAX} characters`);
+    const tooLong = (path, text, max = MGC.CONFIG_TEXT_MAX) => {
+      if (text.length <= max) return false;
+      errors.push(`${path} is longer than ${max} characters`);
       return true;
     };
     const full = CONFIG_TOP_KEYS.some((k) => own(obj, k));
@@ -511,7 +636,12 @@
         const t = v.trim();
         if (!t) continue; // empty: leaves the current value
         if (k === "aup_additional_requirements" && !/^(yes|no)$/i.test(t)) { errors.push(`${path} must be "yes" or "no"`); continue; }
-        values.settings[k] = k === "aup_additional_requirements" ? t.toLowerCase() : t;
+        if (k === "api_enable_policy" && !MGC.API_ENABLE_POLICIES.includes(t.toLowerCase())) { errors.push(`${path} must be "enable", "ask" or "never"`); continue; }
+        if (k === "api_enable_overrides") {
+          const ov = MGC.parseApiEnableOverrides(t);
+          if (!ov.ok) { errors.push(`${path} holds lines that are not "project-id: enable|ask|never": ${ov.errors.join(", ")}`); continue; }
+        }
+        values.settings[k] = k === "aup_additional_requirements" || k === "api_enable_policy" ? t.toLowerCase() : t;
       }
     }
     if (present(obj, "popup")) {
@@ -520,13 +650,13 @@
       else for (const [k, v] of entries(p)) {
         const path = `popup.${k}`;
         if (k === "projects") {
-          // null entries in a list are missing entries, dropped; the cap
-          // applies to the trimmed IDs joined, whether the file gives a list
-          // or one text.
+          // null entries in a list are missing entries, dropped; the list
+          // cap (CONFIG_LIST_MAX) applies to the trimmed IDs joined, whether
+          // the file gives a list or one text.
           const list = typeof v === "string" ? v.split(/\r?\n/) : Array.isArray(v) ? v.filter((x) => x !== null && x !== undefined) : v;
           if (!Array.isArray(list) || list.some((x) => typeof x !== "string")) { errors.push(`${path} must be a list of project IDs`); continue; }
           const ids = list.map((x) => x.trim()).filter(Boolean);
-          if (tooLong(path, ids.join("\n"))) continue;
+          if (tooLong(path, ids.join("\n"), MGC.CONFIG_LIST_MAX)) continue;
           const bad = ids.find((x) => !MGC.isValidProjectId(x));
           if (bad) { errors.push(`${path} holds an invalid project ID: "${bad.slice(0, 60)}"`); continue; }
           if (ids.length) values.popup.projects = ids;
@@ -535,7 +665,7 @@
           const list = Array.isArray(v) ? v.filter((x) => x !== null && x !== undefined) : v;
           if (!Array.isArray(list) || list.some((x) => typeof x !== "string")) { errors.push(`${path} must be a list of model slugs`); continue; }
           const slugs = list.map((x) => x.trim()).filter(Boolean);
-          if (tooLong(path, slugs.join(", "))) continue;
+          if (tooLong(path, slugs.join(", "), MGC.CONFIG_LIST_MAX)) continue;
           const bad = slugs.find((x) => !MGC.isValidModelSlug(x));
           if (bad) { errors.push(`${path} holds an invalid model slug: "${bad.slice(0, 60)}"`); continue; }
           if (slugs.length) values.popup.models = slugs;
@@ -589,7 +719,7 @@
   };
 
   /*
-   * Deep links (docs/scoping/03-deep-links.md): a link opens the popup in
+   * Deep links (extension/README.md, "Open the popup from a link"): a link opens the popup in
    * a tab with the project IDs and the models filled in, after a confirm.
    * It never starts a run and never touches a setting. The link is the
    * popup page's own query string:
@@ -598,9 +728,9 @@
    */
   MGC.DEEP_LINK = {
     VERSION: "1",                   // the only format version: v=1
-    MAX_RAW: 4096,                  // a longer link (characters, before decoding) is refused as a whole
-    MAX_PROJECTS: 23,
-    MAX_MODELS: 13,
+    MAX_RAW: 16384,                 // a longer link (characters, before decoding) is refused as a whole
+    MAX_PROJECTS: 200,              // more project ids are refused (200 ids of 30 characters join under CONFIG_LIST_MAX, so this fires first)
+    MAX_MODELS: 13,                 // more model slugs are refused
     CONFIRM_ROWS: 24,               // the confirm() text is budgeted to this many rows ...
     CONFIRM_COLS: 80                // ... of this many columns (Chromium elides a longer dialog message)
   };
@@ -622,8 +752,8 @@
    * slug that fails isValidProjectId / isValidModelSlug exactly as written
    * (no trimming, no case folding), a repeated id or slug, more than
    * MAX_PROJECTS ids or MAX_MODELS slugs, "latest" next to a slug list, and
-   * whatever parseConfig refuses for the same lists (its length cap
-   * included). `known` (optional) is the model list the popup renders
+   * whatever parseConfig refuses for the same lists (its list length cap,
+   * CONFIG_LIST_MAX, included). `known` (optional) is the model list the popup renders
    * (entries or slugs): a slug not in it goes to `dropped` (the extra-slugs
    * field) instead of `models`; without `known` every slug stays in
    * `models`. "models=latest" gives latest true and an empty models list;
@@ -776,7 +906,7 @@
     lines.push("OK replaces the project IDs, the model selection and the extra slugs with these. Nothing starts until you press Start. The mode, step-by-step and the other settings are not changed.");
     const ids = MGC.packList("Project IDs:", projects, 16, 8);
     lines.push(...ids.lines);
-    if (ids.shown < projects.length) lines.push(`  ... and ${projects.length - ids.shown} more (every id is listed in the banner and the textarea after OK).`);
+    if (ids.shown < projects.length) lines.push(`  ... and ${projects.length - ids.shown} more (every id is listed in the banner and textarea after OK).`);
     return lines.join("\n");
   };
 

@@ -7,7 +7,7 @@ after 3 attempts: timeout waiting for ...`, and this guide is the way back:
 from that message to a tagged release.
 
 ```text
-record the pages      python/scripts/recon.py            (dry run; Agree is never clicked)
+record the pages      python/scripts/recon.py            (clicks Enable; Agree is never clicked)
   read the dumps      python/recon/<run>/NN-<step>/      page.html, forms.json, url.txt
   compare             docs/dom-map.md                    the anchors the extension relies on
 update                docs/dom-map.md, then extension/content/selectors.js
@@ -70,10 +70,14 @@ Flags: `--profile DIR` picks another Chrome user-data-dir (default
 `python/.chrome-profile`). The cookies persist, so this is a one-time step
 until Google signs the profile out.
 
-## 2. Record the pages (dry run)
+## 2. Record the pages
 
 Pick a project where the model is not yet enabled. Run the flow once; it
 stops on the Agreements page with the terms checkbox ticked.
+
+**Warning: `recon.py` clicks Enable on the way, and in some projects that
+click enables the model at once, with no questionnaire.** Use it only with a
+project and a model that you want to enable.
 
 ```sh
 python/.venv/bin/python python/scripts/recon.py --project <project-id> --model claude-haiku-4-5
